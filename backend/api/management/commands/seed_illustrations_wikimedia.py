@@ -15,15 +15,20 @@ catégorie peut évoluer, et on ne veut pas maintenir une liste de codes à la m
 
 Nécessite un token Bearer valide d'un compte membre du groupe autorisé de
 l'app (obtenu en se connectant à code-route dans le navigateur — cf. page
-Paramétrage, bouton « Copier mon token » — et collé ici une seule fois) :
-storage n'a pas de compte de service pour cette app (cf. CLAUDE.md, pattern
-carto-lab), le token de l'admin est simplement forwardé.
+Paramétrage, bouton « Copier mon token »). Ce token a une courte durée de vie :
+le copier juste avant de lancer la commande. storage n'a pas de compte de
+service pour cette app (cf. CLAUDE.md, pattern carto-lab), le token de l'admin
+est simplement forwardé. Il se passe par la variable SEED_TOKEN ou sur l'entrée
+standard, pour ne pas finir dans l'historique du shell ni dans `ps`.
 
-Exemple :
-    python manage.py seed_illustrations_wikimedia --token eyJhbGci... --limit 20
+Exemples :
+    SEED_TOKEN=eyJhbGci... python manage.py seed_illustrations_wikimedia --limit 20
+    python manage.py seed_illustrations_wikimedia --limit 20   # token lu sur stdin
 """
 import json
+import os
 import re
+import sys
 
 import requests
 from django.core.management.base import BaseCommand, CommandError
@@ -42,11 +47,26 @@ class Command(BaseCommand):
     help = "Télécharge un premier lot de SVG 'France road sign' depuis Wikimedia Commons vers storage."
 
     def add_arguments(self, parser):
-        parser.add_argument('--token', required=True, help='Token Bearer (JWT Keycloak) à forwarder à storage.')
+        parser.add_argument(
+            '--token', default=None,
+            help="Déconseillé (visible dans l'historique et la liste des processus) : "
+                 "préférer la variable SEED_TOKEN ou l'entrée standard.",
+        )
         parser.add_argument('--limit', type=int, default=20, help='Nombre maximum de fichiers à importer.')
 
+    def _read_token(self, options):
+        token = options['token'] or os.environ.get('SEED_TOKEN', '').strip()
+        if not token and not sys.stdin.isatty():
+            token = sys.stdin.readline().strip()
+        if not token:
+            raise CommandError(
+                "Token Bearer absent : le passer par la variable SEED_TOKEN "
+                "ou sur l'entrée standard (il expire vite, le recopier juste avant)."
+            )
+        return token
+
     def handle(self, *args, **options):
-        auth_header = f"Bearer {options['token']}"
+        auth_header = f"Bearer {self._read_token(options)}"
         limit = options['limit']
 
         self.stdout.write("Recherche des fichiers 'France road sign' sur Wikimedia Commons...")
