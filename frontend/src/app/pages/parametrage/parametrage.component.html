@@ -36,9 +36,9 @@
     <section class="card">
       <h3>Outils d'administration</h3>
       <p class="hint">
-        Token Bearer courant — utile pour lancer une commande de gestion ponctuelle
-        (ex. <code>seed_illustrations_wikimedia --token …</code>) depuis un
-        <code>docker exec</code> sur le backend.
+        Token Bearer courant, de courte durée de vie — utile pour lancer une commande de
+        gestion ponctuelle (ex. <code>seed_illustrations_wikimedia</code>) : le passer par
+        la variable <code>SEED_TOKEN</code> ou sur l'entrée standard, pas en argument.
       </p>
       <button class="btn-secondary" type="button" (click)="copierToken()">
         {{ tokenCopie() ? 'Copié ✓' : 'Copier mon token' }}
