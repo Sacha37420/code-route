@@ -104,6 +104,7 @@ def generer_questions(generation_id: int) -> None:
     jamais servie dans un quiz réel sans validation humaine explicite)."""
     from . import mistral_client, prompts_mistral
     from .models import ConfigurationMistral, GenerationIA, Question, Reponse
+    from .serializers import TYPES_REPONSE_UNIQUE
 
     generation = GenerationIA.objects.select_related('theme').get(pk=generation_id)
 
@@ -176,10 +177,16 @@ def generer_questions(generation_id: int) -> None:
                 # un quiz — on l'écarte plutôt que de la proposer cassée à la validation.
                 if not any(r.get('correcte') for r in reponses_data):
                     continue
+                # Réponse unique (boutons radio) mais plusieurs bonnes réponses :
+                # impossible à réussir, même règle que la saisie manuelle.
+                type_question = q_data.get('type', 'qcm_unique')
+                if (type_question in TYPES_REPONSE_UNIQUE
+                        and sum(1 for r in reponses_data if r.get('correcte')) > 1):
+                    continue
                 question = Question.objects.create(
                     theme=generation.theme,
                     enonce=q_data.get('enonce', ''),
-                    type=q_data.get('type', 'qcm_unique'),
+                    type=type_question,
                     difficulte=generation.difficulte,
                     explication_generale=q_data.get('explication_generale', ''),
                     origine='ia',

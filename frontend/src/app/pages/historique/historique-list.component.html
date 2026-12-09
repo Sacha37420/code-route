@@ -5,8 +5,10 @@
 
   @if (loading()) {
     <p class="hint">Chargement…</p>
+  } @else if (erreur()) {
+    <p class="hint" role="alert">L'historique n'a pas pu être chargé. Rechargez la page dans un instant.</p>
   } @else if (sessions().length === 0) {
-    <p class="hint">Aucun quiz réalisé pour l'instant.</p>
+    <p class="hint">Aucun quiz réalisé pour l'instant. <a routerLink="/quiz">Démarrer un quiz</a></p>
   } @else {
     <ul class="session-list">
       @for (s of sessions(); track s.id) {
