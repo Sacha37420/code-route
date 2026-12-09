@@ -18,6 +18,7 @@ export class BilanComponent implements OnInit {
   themes = signal<Theme[]>([]);
   loading = signal(true);
   aucunHistorique = signal(false);
+  erreur = signal(false);
 
   ngOnInit(): void {
     this.api.getThemes().subscribe(themes => this.themes.set(themes));
@@ -28,6 +29,7 @@ export class BilanComponent implements OnInit {
       },
       error: (err) => {
         if (err.status === 404) this.aucunHistorique.set(true);
+        else this.erreur.set(true);
         this.loading.set(false);
       },
     });

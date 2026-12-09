@@ -5,6 +5,8 @@
 
   @if (loading()) {
     <p class="hint">Chargement…</p>
+  } @else if (erreur()) {
+    <p class="hint" role="alert">Le bilan n'a pas pu être chargé. Rechargez la page dans un instant.</p>
   } @else if (aucunHistorique()) {
     <div class="card">
       <p class="hint">Terminez un premier quiz pour obtenir votre bilan personnalisé.</p>

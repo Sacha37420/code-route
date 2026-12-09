@@ -1,10 +1,13 @@
 """Règles métier : moteur de quiz et notation, banque de questions, illustrations
 (storage simulé), tâches d'analyse et de génération, client Mistral, assistant."""
+import importlib
 import json
 from unittest import mock
 
 import requests
+from django.apps import apps as django_apps
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
 
 from api import mistral_client, storage_client, tasks, views
 from api.models import (
@@ -293,6 +296,33 @@ class BanqueDeQuestionsTests(CasRoute):
             self.assertEqual(r.status_code, 400, methode)
         self.assertEqual(sorted(q.reponses.values_list('texte', 'correcte')), avant)
 
+    def test_reponse_unique_avec_plusieurs_bonnes_reponses_refusee(self):
+        """Le quiz présente un QCM unique ou un vrai/faux en boutons radio : avec
+        deux bonnes réponses, la question ne pourrait jamais être réussie."""
+        deux_bonnes = [{'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': True}]
+        for type_question in ('qcm_unique', 'vrai_faux'):
+            with self.subTest(type=type_question):
+                r = self.admin.post('/api/questions/', self._corps(type=type_question, reponses=deux_bonnes),
+                                    format='json')
+                self.assertEqual(r.status_code, 400)
+                self.assertIn('reponses', r.json())
+        self.assertEqual(Question.objects.count(), 0)
+        # Réponses multiples : deux bonnes réponses restent permises.
+        r = self.admin.post('/api/questions/', self._corps(type='qcm_multiple', reponses=deux_bonnes), format='json')
+        self.assertEqual(r.status_code, 201)
+        q = Question.objects.get()
+        # Changer seulement le type relit les réponses enregistrées.
+        r = self.admin.patch(f'/api/questions/{q.id}/', {'type': 'qcm_unique'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        q.refresh_from_db()
+        self.assertEqual(q.type, 'qcm_multiple')
+        # Une seule bonne réponse : le passage en réponse unique est accepté.
+        r = self.admin.patch(f'/api/questions/{q.id}/', {'type': 'qcm_unique', 'reponses': [
+            {'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': False}]}, format='json')
+        self.assertEqual(r.status_code, 200)
+        q.refresh_from_db()
+        self.assertEqual((q.type, q.reponses.filter(correcte=True).count()), ('qcm_unique', 1))
+
     def test_notation_d_une_question_deja_en_base_sans_bonne_reponse(self):
         """Lecture seule — ce que fait la notation si une telle question existe déjà
         (saisie avant le contrôle, ou ligne insérée directement) : aucune réponse
@@ -308,6 +338,38 @@ class BanqueDeQuestionsTests(CasRoute):
         # La lecture ne l'a pas modifiée, et un admin peut toujours la valider ou la rejeter.
         self.assertFalse(ancienne.reponses.filter(correcte=True).exists())
         self.assertEqual(self.admin.post(f'/api/questions/{ancienne.id}/rejeter/').status_code, 200)
+
+
+class ContenuAmorceTests(TestCase):
+    """Questions d'amorçage : la base de test est construite par les migrations."""
+
+    def test_question_du_panneau_de_danger_corrigee_a_l_installation(self):
+        m = importlib.import_module('api.migrations.0010_corriger_question_panneau_danger')
+        self.assertFalse(Question.objects.filter(enonce=m.ANCIEN_ENONCE).exists())
+        q = Question.objects.get(enonce=m.NOUVEL_ENONCE)
+        self.assertEqual(list(q.reponses.filter(correcte=True).values_list('texte', flat=True)), ['Vrai'])
+        self.assertEqual(q.reponses.get(texte='Faux').explication, m.NOUVELLE_EXPLICATION_FAUX)
+
+    def test_correction_sans_toucher_une_question_retouchee(self):
+        m = importlib.import_module('api.migrations.0010_corriger_question_panneau_danger')
+        Question.objects.all().delete()
+        theme = creer_theme('Signalisation de test')
+        ancienne, _, _ = creer_question(theme, m.ANCIEN_ENONCE, bonnes=('Vrai',), fausses=('Faux',), type='vrai_faux')
+        Reponse.objects.filter(question=ancienne, texte='Faux').update(explication=m.ANCIENNE_EXPLICATION_FAUX)
+        retouchee, _, _ = creer_question(theme, 'Énoncé retouché par un administrateur', bonnes=('Vrai',),
+                                         fausses=('Faux',), type='vrai_faux')
+        m.corriger(django_apps, None)
+        ancienne.refresh_from_db()
+        self.assertEqual(ancienne.enonce, m.NOUVEL_ENONCE)
+        self.assertEqual(ancienne.reponses.get(texte='Faux').explication, m.NOUVELLE_EXPLICATION_FAUX)
+        self.assertTrue(ancienne.reponses.get(texte='Vrai').correcte)
+        retouchee.refresh_from_db()
+        self.assertEqual(retouchee.enonce, 'Énoncé retouché par un administrateur')
+        self.assertEqual(retouchee.reponses.get(texte='Faux').explication, 'piège : Faux')
+        # Retour arrière : l'énoncé d'origine revient (0005 le retire par son énoncé).
+        m.revenir(django_apps, None)
+        ancienne.refresh_from_db()
+        self.assertEqual(ancienne.enonce, m.ANCIEN_ENONCE)
 
 
 class IllustrationsTests(CasRoute):
@@ -614,6 +676,22 @@ class GenerationDeQuestionsTests(CasRoute):
         self.assertEqual((g.statut, g.nombre_genere), ('erreur', 0))
         self.assertIn('aucune question exploitable', g.erreur_message)
         self.assertEqual(Question.objects.filter(origine='ia').count(), 0)
+
+    def test_reponse_unique_avec_plusieurs_bonnes_reponses_ecartee(self):
+        self.activer_mistral()
+        deux_bonnes = [{'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': True}]
+        self.mistral_repond(json.dumps({'questions': [
+            {'enonce': 'Unique à deux bonnes', 'type': 'qcm_unique', 'reponses': deux_bonnes},
+            {'enonce': 'Vrai-faux à deux bonnes', 'type': 'vrai_faux', 'reponses': deux_bonnes},
+            {'enonce': 'Sans type, deux bonnes', 'reponses': deux_bonnes},
+            {'enonce': 'Multiple à deux bonnes', 'type': 'qcm_multiple', 'reponses': deux_bonnes},
+        ]}))
+        g = self._generation()
+        tasks.generer_questions(g.id)
+        g.refresh_from_db()
+        self.assertEqual((g.statut, g.nombre_genere), ('terminee', 1))
+        self.assertEqual(list(Question.objects.filter(generation=g).values_list('enonce', 'type')),
+                         [('Multiple à deux bonnes', 'qcm_multiple')])
 
     def test_mistral_absent_ou_en_panne(self):
         g = self._generation()

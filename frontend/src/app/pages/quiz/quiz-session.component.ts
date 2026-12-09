@@ -156,10 +156,17 @@ export class QuizSessionComponent implements OnInit {
   }
 
   private terminer(): void {
-    this.api.terminerQuiz(this.sessionId).subscribe(session => {
-      sessionStorage.removeItem(`quiz-questions-${this.sessionId}`);
-      this.sessionFinale.set(session);
-      this.phase.set('termine');
+    this.erreurEnvoi.set('');
+    this.api.terminerQuiz(this.sessionId).subscribe({
+      next: session => {
+        sessionStorage.removeItem(`quiz-questions-${this.sessionId}`);
+        this.sessionFinale.set(session);
+        this.phase.set('termine');
+      },
+      // Sans cela le bouton « Terminer le quiz » restait sans effet visible.
+      error: () => this.erreurEnvoi.set(
+        "Le quiz n'a pas pu être clôturé. Vérifiez la connexion et réessayez.",
+      ),
     });
   }
 
