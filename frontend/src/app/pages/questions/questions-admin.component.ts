@@ -1,4 +1,5 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api.service';
 import { ProtectedImageComponent } from '../../core/protected-image.component';
@@ -8,6 +9,8 @@ import {
 
 interface FormulaireQuestion {
   id?: number;
+  /** Statut d'une question existante, conservé à l'enregistrement. */
+  statut?: StatutQuestion;
   theme: number | null;
   enonce: string;
   type: TypeQuestion;
@@ -51,6 +54,10 @@ export class QuestionsAdminComponent implements OnInit {
   fichierChoisi: File | null = null;
   banque = signal<IllustrationDisponible[]>([]);
   showBanque = signal(false);
+  /** Erreur d'enregistrement, affichée sous le formulaire. */
+  erreur = signal('');
+  /** Enregistrement en cours : empêche un second envoi (double clic). */
+  envoi = signal(false);
 
   ngOnInit(): void {
     this.api.getThemes().subscribe(themes => this.themes.set(themes));
@@ -80,7 +87,7 @@ export class QuestionsAdminComponent implements OnInit {
 
   startEdit(q: QuestionAdmin): void {
     this.form = {
-      id: q.id, theme: q.theme, enonce: q.enonce, type: q.type, difficulte: q.difficulte,
+      id: q.id, statut: q.statut, theme: q.theme, enonce: q.enonce, type: q.type, difficulte: q.difficulte,
       explication_generale: q.explication_generale, illustration_credit: q.illustration_credit,
       illustration_path: q.illustration_path,
       reponses: q.reponses.map(r => ({ ...r })),
@@ -90,6 +97,7 @@ export class QuestionsAdminComponent implements OnInit {
   }
 
   cancelEdit(): void {
+    this.erreur.set('');
     this.editing.set(false);
     this.showBanque.set(false);
   }
@@ -135,9 +143,19 @@ export class QuestionsAdminComponent implements OnInit {
   }
 
   submit(): void {
-    if (!this.form.theme || !this.form.enonce.trim()) return;
-    if (!this.form.reponses.some(r => r.correcte)) {
-      alert('Au moins une réponse doit être marquée correcte.');
+    if (this.envoi()) return;
+    this.erreur.set('');
+    if (!this.form.theme || !this.form.enonce.trim()) {
+      this.erreur.set("Choisissez un thème et saisissez l'énoncé.");
+      return;
+    }
+    const nbBonnes = this.form.reponses.filter(r => r.correcte).length;
+    if (nbBonnes === 0) {
+      this.erreur.set('Au moins une réponse doit être marquée correcte.');
+      return;
+    }
+    if (this.form.type !== 'qcm_multiple' && nbBonnes > 1) {
+      this.erreur.set('Une question à réponse unique a une seule bonne réponse.');
       return;
     }
 
@@ -154,7 +172,10 @@ export class QuestionsAdminComponent implements OnInit {
       explication_generale: this.form.explication_generale,
       illustration_credit: this.form.illustration_credit,
       illustration_path: this.form.illustration_path,
-      statut: 'validee',
+      // Création : validée d'emblée (saisie humaine). Modification : le statut
+      // ne change pas — une question rejetée ne revient pas dans les quiz,
+      // une proposition IA se valide par son bouton « Valider ».
+      statut: this.form.statut ?? 'validee',
       reponses: this.form.reponses,
     };
 
@@ -162,32 +183,75 @@ export class QuestionsAdminComponent implements OnInit {
       ? this.api.updateQuestion(this.form.id, payload)
       : this.api.createQuestion(payload);
 
-    obs.subscribe(saved => {
-      if (this.fichierChoisi) {
-        const fd = new FormData();
-        fd.set('illustration_file', this.fichierChoisi);
-        this.api.updateQuestion(saved.id, fd).subscribe(() => {
-          this.cancelEdit();
-          this.load();
-        });
-      } else {
-        this.cancelEdit();
-        this.load();
-      }
+    const terminer = () => {
+      this.envoi.set(false);
+      this.cancelEdit();
+      this.load();
+    };
+    const echec = (err: HttpErrorResponse) => {
+      this.envoi.set(false);
+      this.erreur.set(this.messageErreur(err));
+    };
+
+    this.envoi.set(true);
+    obs.subscribe({
+      next: saved => {
+        // Enregistrée : une nouvelle question se modifie désormais (pas de doublon
+        // si l'envoi de l'illustration échoue puis qu'on réessaie).
+        this.form.id = saved.id;
+        this.form.statut = saved.statut;
+        if (this.fichierChoisi) {
+          const fd = new FormData();
+          fd.set('illustration_file', this.fichierChoisi);
+          this.api.updateQuestion(saved.id, fd).subscribe({
+            next: terminer,
+            error: () => {
+              this.envoi.set(false);
+              this.erreur.set("La question est enregistrée, mais pas l'illustration. Réessayez l'envoi de l'image.");
+            },
+          });
+        } else {
+          terminer();
+        }
+      },
+      error: echec,
     });
   }
 
+  /** Message lisible tiré d'un refus de l'API (jamais le corps brut). */
+  private messageErreur(err: HttpErrorResponse): string {
+    const premier = (v: unknown): string =>
+      typeof v === 'string' ? v : Array.isArray(v) && typeof v[0] === 'string' ? v[0] : '';
+    const corps = err.error;
+    const message = corps && typeof corps === 'object'
+      ? premier(corps.detail) || premier(corps.reponses) || premier(corps.non_field_errors)
+      : '';
+    return message || "La question n'a pas pu être enregistrée. Vérifiez les champs et réessayez.";
+  }
+
   valider(q: QuestionAdmin): void {
-    this.api.validerQuestion(q.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.validerQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être validée. Réessayez."),
+    });
   }
 
   rejeter(q: QuestionAdmin): void {
-    this.api.rejeterQuestion(q.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.rejeterQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être rejetée. Réessayez."),
+    });
   }
 
   supprimer(q: QuestionAdmin): void {
-    if (!confirm('Supprimer cette question ?')) return;
-    this.api.deleteQuestion(q.id).subscribe(() => this.load());
+    if (!confirm('Supprimer cette question ? Elle disparaîtra aussi de la correction des quiz déjà joués.')) return;
+    this.erreur.set('');
+    this.api.deleteQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être supprimée. Réessayez."),
+    });
   }
 
   statutLabel(s: StatutQuestion): string {

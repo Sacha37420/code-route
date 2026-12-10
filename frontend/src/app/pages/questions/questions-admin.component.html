@@ -19,6 +19,10 @@
       <button class="btn-primary" type="button" (click)="startCreate()">+ Nouvelle question</button>
     </div>
 
+    @if (erreur()) {
+      <p class="erreur" role="alert">{{ erreur() }}</p>
+    }
+
     @if (loading()) {
       <p class="hint">Chargement…</p>
     } @else {
@@ -90,7 +94,7 @@
                    [readonly]="form.type === 'vrai_faux'" required />
             <input class="input" type="text" placeholder="Explication du piège (si fausse)" [(ngModel)]="r.explication" [name]="'explication' + $index" />
             @if (form.type === 'qcm_multiple' && form.reponses.length > 2) {
-              <button class="btn-danger" type="button" (click)="supprimerReponse($index)">✕</button>
+              <button class="btn-danger" type="button" (click)="supprimerReponse($index)" aria-label="Supprimer cette réponse">✕</button>
             }
           </div>
         }
@@ -136,8 +140,12 @@
         </div>
       }
 
+      @if (erreur()) {
+        <p class="erreur" role="alert">{{ erreur() }}</p>
+      }
+
       <div class="form-actions">
-        <button class="btn-primary" type="submit">Enregistrer</button>
+        <button class="btn-primary" type="submit" [disabled]="envoi()">{{ envoi() ? 'Enregistrement…' : 'Enregistrer' }}</button>
         <button class="btn-secondary" type="button" (click)="cancelEdit()">Annuler</button>
       </div>
     </form>

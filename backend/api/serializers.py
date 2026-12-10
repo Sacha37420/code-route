@@ -56,6 +56,10 @@ class SiteExterneSerializer(serializers.ModelSerializer):
 
 # ── Banque de questions (admin) ─────────────────────────────────────────────
 
+# Types de question où l'usager ne coche qu'une case (boutons radio du quiz).
+TYPES_REPONSE_UNIQUE = ('qcm_unique', 'vrai_faux')
+
+
 class ReponseAdminSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(required=False)
 
@@ -96,6 +100,24 @@ class QuestionAdminSerializer(serializers.ModelSerializer):
         if not any(r.get('correcte') for r in value):
             raise serializers.ValidationError('Au moins une réponse doit être marquée correcte.')
         return value
+
+    def validate(self, attrs):
+        # QCM à réponse unique et vrai/faux : le quiz propose des boutons radio,
+        # une seule case cochable — avec deux bonnes réponses, la question ne
+        # peut jamais être réussie. Type et réponses lus sur l'instance quand
+        # une modification partielle ne les renvoie pas.
+        type_question = attrs.get('type', getattr(self.instance, 'type', None))
+        if 'reponses' in attrs:
+            nb_bonnes = sum(1 for r in attrs['reponses'] if r.get('correcte'))
+        elif self.instance is not None:
+            nb_bonnes = self.instance.reponses.filter(correcte=True).count()
+        else:
+            nb_bonnes = 0
+        if type_question in TYPES_REPONSE_UNIQUE and nb_bonnes > 1:
+            raise serializers.ValidationError({'reponses': [
+                'Une question à réponse unique (QCM unique ou vrai/faux) a une seule bonne réponse.',
+            ]})
+        return attrs
 
     def create(self, validated_data):
         reponses_data = validated_data.pop('reponses')
