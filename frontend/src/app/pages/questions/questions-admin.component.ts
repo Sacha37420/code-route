@@ -230,16 +230,28 @@ export class QuestionsAdminComponent implements OnInit {
   }
 
   valider(q: QuestionAdmin): void {
-    this.api.validerQuestion(q.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.validerQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être validée. Réessayez."),
+    });
   }
 
   rejeter(q: QuestionAdmin): void {
-    this.api.rejeterQuestion(q.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.rejeterQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être rejetée. Réessayez."),
+    });
   }
 
   supprimer(q: QuestionAdmin): void {
     if (!confirm('Supprimer cette question ? Elle disparaîtra aussi de la correction des quiz déjà joués.')) return;
-    this.api.deleteQuestion(q.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.deleteQuestion(q.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La question n'a pas pu être supprimée. Réessayez."),
+    });
   }
 
   statutLabel(s: StatutQuestion): string {
