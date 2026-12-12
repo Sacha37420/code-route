@@ -13,6 +13,10 @@ livrait. Désormais :
   est traitée comme absente, et journalisée sans sa valeur ;
 - sauf si elle n'a pas la forme d'un jeton Fernet : c'est alors une valeur
   historique stockée en clair, rendue telle quelle (la migration la rechiffre).
+
+Plus aucun modèle ne s'en sert depuis le chantier « modal-ia » (clé Mistral effacée
+puis retirée, migrations 0011 et 0012). Gardé parce que les migrations 0001 et 0009
+l'importent.
 """
 import base64
 import hashlib

@@ -72,7 +72,7 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 
 # ── Administration applicative (séparation simple admin/usager) ────────────────
-# Emails autorisés à accéder à la page « Paramétrage » (ConfigurationMistral) et
+# Emails autorisés à accéder à la page « Paramétrage », à la génération IA et
 # à la validation des questions générées par IA. Pas de système de rôles complet.
 ADMIN_EMAILS = {
     e.strip().lower()
@@ -83,11 +83,6 @@ ADMIN_EMAILS = {
 # ── Storage (API du lab, pattern carto-lab : token utilisateur forwardé) ───────
 STORAGE_INTERNAL_URL = config('STORAGE_INTERNAL_URL', default='http://storage-backend:8000')
 STORAGE_NAMESPACE = config('STORAGE_NAMESPACE', default='code-route')
-
-# ── Mistral ──────────────────────────────────────────────────────────────────
-# Amorçage unique de ConfigurationMistral au déploiement (voir seed_config_mistral) ;
-# ne jamais réutiliser ailleurs, jamais logué, jamais renvoyé par une API.
-MISTRAL_API_KEY_BOOTSTRAP = config('MISTRAL_API_KEY', default='')
 
 # ── Django REST Framework ──────────────────────────────────────────────────────
 REST_FRAMEWORK = {
@@ -202,3 +197,14 @@ TEMPLATES = [
         },
     },
 ]
+
+# ── IA du lab (Modal, par oauth-hub) — api/lab_ai.py, contrat modal-ia I3 ──────
+LAB_AI_APP = config('LAB_AI_APP', default=KEYCLOAK_CLIENT_ID)
+LAB_AI_OAUTH_HUB_URL = config('LAB_AI_OAUTH_HUB_URL', default='http://oauth-hub-backend:8000')
+# Compte de service <app>-admin : par défaut celui que create-app-client.sh écrit déjà
+# (KEYCLOAK_ADMIN_CLIENT_ID/SECRET) — jamais un second exemplaire du secret.
+LAB_AI_SERVICE_CLIENT_ID = config('LAB_AI_SERVICE_CLIENT_ID', default=config('KEYCLOAK_ADMIN_CLIENT_ID', default=''))
+LAB_AI_SERVICE_CLIENT_SECRET = config('LAB_AI_SERVICE_CLIENT_SECRET', default=config('KEYCLOAK_ADMIN_CLIENT_SECRET', default=''))
+LAB_AI_KEYCLOAK_TOKEN_URL = config('LAB_AI_KEYCLOAK_TOKEN_URL', default='http://keycloak:8080/realms/ssolab/protocol/openid-connect/token')
+LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=90, cast=int)
+LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=120, cast=int)

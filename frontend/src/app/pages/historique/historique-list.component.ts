@@ -16,11 +16,18 @@ export class HistoriqueListComponent implements OnInit {
 
   sessions = signal<QuizSession[]>([]);
   loading = signal(true);
+  erreur = signal(false);
 
   ngOnInit(): void {
-    this.api.getHistorique().subscribe(sessions => {
-      this.sessions.set(sessions);
-      this.loading.set(false);
+    this.api.getHistorique().subscribe({
+      next: sessions => {
+        this.sessions.set(sessions);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.erreur.set(true);
+        this.loading.set(false);
+      },
     });
   }
 

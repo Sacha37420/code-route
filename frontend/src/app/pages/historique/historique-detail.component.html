@@ -3,6 +3,8 @@
 
   @if (loading()) {
     <p class="hint">Chargement…</p>
+  } @else if (erreur()) {
+    <p class="hint" role="alert">{{ erreur() }}</p>
   } @else if (session(); as s) {
     <header class="page-header">
       <h1>Quiz du {{ s.date_debut | date:'dd/MM/yyyy HH:mm' }}</h1>
@@ -16,7 +18,7 @@
         <div class="card question-review" [class.ok]="qr.correcte" [class.ko]="!qr.correcte">
           <div class="review-head">
             <span class="badge">{{ qr.question.theme_nom }}</span>
-            <span class="verdict">{{ qr.correcte ? '✔ Correct' : '✘ Incorrect' }}</span>
+            <span class="verdict">{{ qr.correcte ? '✔ Correct' : repondue(qr) ? '✘ Incorrect' : 'Sans réponse' }}</span>
           </div>
 
           @if (qr.question.illustration_path) {

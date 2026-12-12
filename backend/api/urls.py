@@ -6,7 +6,7 @@ from .views import (
     IllustrationsDisponiblesView, QuestionViewSet,
     QuizDemarrerView, QuizRepondreView, QuizTerminerView,
     QuizHistoriqueView, QuizSessionDetailView,
-    ConfigurationMistralView, MonBilanView,
+    MonBilanView,
     GenerationIALancerView, GenerationIAListView, GenerationIAStatutView,
     AssistantFichesView,
 )
@@ -27,7 +27,6 @@ urlpatterns = [
     path('quiz/<int:session_id>/repondre/', QuizRepondreView.as_view()),
     path('quiz/<int:session_id>/terminer/', QuizTerminerView.as_view()),
 
-    path('configuration-mistral/', ConfigurationMistralView.as_view()),
     path('mon-bilan/', MonBilanView.as_view()),
 
     path('generation-ia/', GenerationIAListView.as_view()),

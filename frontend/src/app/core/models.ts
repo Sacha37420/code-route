@@ -134,14 +134,18 @@ export interface RepondreQuizResponse {
   question: QuestionReview;
 }
 
-// ── Mistral (Lot 3) ─────────────────────────────────────────────────────────
+// ── IA du lab (chantier « modal-ia ») ───────────────────────────────────────
 
-export interface ConfigurationMistral {
-  actif: boolean;
-  has_key: boolean;
-  modele: string;
-  updated_at: string;
+/** Erreur uniforme de l'IA du lab : `{code: "ai_<code>", detail, manage_url?}`.
+ *  `manage_url` (`/oauth-hub/ai?app=code-route`) : lien « Activer l'IA de cette
+ *  application », présent quand l'IA n'est pas activée ou le crédit épuisé. */
+export interface AiErrorBody {
+  code?: string;
+  detail?: string;
+  manage_url?: string;
 }
+
+// ── Bilan (Lot 3) ───────────────────────────────────────────────────────────
 
 export interface PointFaible {
   theme: string;
@@ -175,6 +179,7 @@ export interface AnalyseIA {
   contenu: {
     stats_par_theme: Record<string, StatsTheme>;
     diagnostic?: DiagnosticIA;
+    erreur_ia?: AiErrorBody;
   };
   resume_texte: string;
 }
@@ -194,39 +199,13 @@ export interface GenerationIA {
   nombre_genere: number;
   statut: StatutGeneration;
   erreur_message: string;
+  /** `ai_<code>` quand l'IA du lab a fait échouer la génération, vide sinon. */
+  erreur_code: string;
+  manage_url: string | null;
+  /** Historique : recherche web de l'ancien fournisseur, retirée. */
   deepsearch: boolean;
 }
 
 export interface GenerationIADetail extends GenerationIA {
   questions: QuestionAdmin[];
-}
-
-// ── Assistant fiches (chat + Deepsearch) ────────────────────────────────────
-
-export interface Citation {
-  title: string;
-  url: string;
-}
-
-export interface PropositionFiche {
-  action: 'creer' | 'modifier';
-  fiche_id: number | null;
-  titre: string;
-  contenu: string;
-  illustration_credit?: string;
-}
-
-export interface AssistantMessage {
-  role: 'admin' | 'assistant';
-  texte: string;
-  citations?: Citation[];
-  proposition?: PropositionFiche | null;
-  propositionAppliquee?: boolean;
-}
-
-export interface AssistantReponse {
-  conversation_id: string;
-  reponse_texte: string;
-  proposition: PropositionFiche | null;
-  citations: Citation[];
 }

@@ -4,10 +4,16 @@ import { Observable } from 'rxjs';
 import {
   Me, Theme, FicheCours, IllustrationDisponible, SiteExterne,
   QuestionAdmin, QuizSession, QuizSessionDetail, DemarrerQuizResponse, RepondreQuizResponse,
-  ConfigurationMistral, AnalyseIA, GenerationIA, GenerationIADetail, Difficulte,
-  AssistantReponse,
+  AiErrorBody, AnalyseIA, GenerationIA, GenerationIADetail, Difficulte,
 } from './models';
 import { apiUrl } from './env';
+
+/** Lien « Activer l'IA de cette application » d'une erreur de l'IA du lab :
+ *  seulement un chemin d'oauth-hub sur la même origine, jamais une URL quelconque. */
+export function aiManageUrl(body: AiErrorBody | null | undefined): string | null {
+  const url = body?.manage_url;
+  return typeof url === 'string' && url.startsWith('/oauth-hub/') ? url : null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -125,13 +131,7 @@ export class ApiService {
     return this.http.get<QuizSessionDetail>(`${this.base}/api/quiz/${sessionId}/`);
   }
 
-  // ── Mistral / bilan (Lot 3) ─────────────────────────────────────────────
-  getConfigurationMistral(): Observable<ConfigurationMistral> {
-    return this.http.get<ConfigurationMistral>(`${this.base}/api/configuration-mistral/`);
-  }
-  updateConfigurationMistral(data: { actif?: boolean; api_key?: string; modele?: string }): Observable<ConfigurationMistral> {
-    return this.http.patch<ConfigurationMistral>(`${this.base}/api/configuration-mistral/`, data);
-  }
+  // ── Bilan (Lot 3) ───────────────────────────────────────────────────────
   getMonBilan(): Observable<AnalyseIA> {
     return this.http.get<AnalyseIA>(`${this.base}/api/mon-bilan/`);
   }
@@ -140,19 +140,12 @@ export class ApiService {
   getGenerationsIA(): Observable<GenerationIA[]> {
     return this.http.get<GenerationIA[]>(`${this.base}/api/generation-ia/`);
   }
-  lancerGenerationIA(themeId: number, difficulte: Difficulte, nombreDemande: number, deepsearch: boolean): Observable<GenerationIA> {
+  lancerGenerationIA(themeId: number, difficulte: Difficulte, nombreDemande: number): Observable<GenerationIA> {
     return this.http.post<GenerationIA>(`${this.base}/api/generation-ia/lancer/`, {
-      theme_id: themeId, difficulte, nombre_demande: nombreDemande, deepsearch,
+      theme_id: themeId, difficulte, nombre_demande: nombreDemande,
     });
   }
   getStatutGenerationIA(id: number): Observable<GenerationIADetail> {
     return this.http.get<GenerationIADetail>(`${this.base}/api/generation-ia/${id}/statut/`);
-  }
-
-  // ── Assistant fiches (chat + Deepsearch) ────────────────────────────────
-  envoyerMessageAssistantFiches(payload: {
-    theme_id?: number; message: string; conversation_id?: string; deepsearch?: boolean;
-  }): Observable<AssistantReponse> {
-    return this.http.post<AssistantReponse>(`${this.base}/api/assistant-fiches/message/`, payload);
   }
 }

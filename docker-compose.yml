@@ -50,7 +50,10 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # dev-net : oauth-hub-backend (clé de l'IA du lab) et PostgreSQL ; sso-net :
+    # Keycloak interne (jeton du compte de service code-route-admin, on_behalf_of).
     networks:
+      - sso-net
       - dev-net
       - code-route-net
 

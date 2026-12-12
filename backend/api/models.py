@@ -1,7 +1,5 @@
 from django.db import models
 
-from .fields import EncryptedTextField
-
 
 class Theme(models.Model):
     """Grand thème de l'épreuve théorique (route, conducteur, sécurité...)."""
@@ -37,7 +35,7 @@ class FicheCours(models.Model):
 
 
 class GenerationIA(models.Model):
-    """Trace d'un lot de génération de questions par Mistral."""
+    """Trace d'un lot de génération de questions par l'IA du lab."""
 
     STATUT_CHOICES = [
         ('en_cours', 'En cours'),
@@ -54,10 +52,16 @@ class GenerationIA(models.Model):
     nombre_genere = models.PositiveIntegerField(default=0)
     statut = models.CharField(max_length=20, choices=STATUT_CHOICES, default='en_cours')
     erreur_message = models.TextField(blank=True, default='')
-    deepsearch = models.BooleanField(
-        default=False,
-        help_text="Vérification factuelle par recherche web (connecteur Mistral web_search) avant génération.",
-    )
+    # Historique seulement : la recherche web (connecteur Mistral `web_search`) a
+    # disparu avec Mistral (chantier « modal-ia », D5). Plus jamais vrai pour une
+    # nouvelle génération ; gardé pour ne pas réécrire l'historique.
+    deepsearch = models.BooleanField(default=False)
+    # `sub` Keycloak de l'administrateur qui a lancé la génération : c'est lui qui
+    # paie l'appel à l'IA du lab (`on_behalf_of`, la tâche Celery n'a pas de jeton).
+    owner_sub = models.CharField(max_length=255, blank=True, default='')
+    # `ai_<code>` de l'IA du lab quand la génération a échoué à cause d'elle
+    # (`ai_not_ready`, `ai_budget`…), vide sinon.
+    erreur_code = models.CharField(max_length=40, blank=True, default='')
 
     class Meta:
         db_table = 'generations_ia'
@@ -127,6 +131,10 @@ class Reponse(models.Model):
 
 class QuizSession(models.Model):
     utilisateur_email = models.EmailField(max_length=255)
+    # `sub` Keycloak de l'élève : l'analyse de fin de quiz (tâche Celery, sans
+    # jeton) paie l'IA du lab en son nom (`on_behalf_of`). Vide pour les sessions
+    # antérieures au chantier « modal-ia » tant qu'elles ne sont pas terminées.
+    utilisateur_sub = models.CharField(max_length=255, blank=True, default='')
     date_debut = models.DateTimeField(auto_now_add=True)
     date_fin = models.DateTimeField(null=True, blank=True)
     themes_filtres = models.CharField(max_length=200, blank=True, default='', help_text='CSV d\'IDs de Theme, vide = tous')
@@ -169,30 +177,6 @@ class AnalyseIA(models.Model):
 
     def __str__(self) -> str:
         return f'Analyse {self.utilisateur_email} — {self.date:%Y-%m-%d}'
-
-
-class ConfigurationMistral(models.Model):
-    """Singleton (pk=1) — clé API et modèle Mistral utilisés par le lab entier."""
-
-    actif = models.BooleanField(default=False)
-    api_key = EncryptedTextField(blank=True, default='')
-    modele = models.CharField(max_length=100, default='mistral-large-latest')
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'configuration_mistral'
-
-    def save(self, *args, **kwargs):
-        self.pk = 1
-        super().save(*args, **kwargs)
-
-    @classmethod
-    def get(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
-        return obj
-
-    def __str__(self) -> str:
-        return 'Configuration Mistral'
 
 
 class SiteExterne(models.Model):

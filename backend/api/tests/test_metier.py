@@ -1,16 +1,20 @@
 """Règles métier : moteur de quiz et notation, banque de questions, illustrations
-(storage simulé), tâches d'analyse et de génération, client Mistral, assistant."""
+(storage simulé), tâches d'analyse et de génération (IA du lab simulée au niveau
+de `requests.post`, cf. `outils.FauxReseau`)."""
+import importlib
 import json
 from unittest import mock
 
 import requests
+from django.apps import apps as django_apps
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
 
-from api import mistral_client, storage_client, tasks, views
+from api import storage_client, tasks, views
 from api.models import (
-    AnalyseIA, ConfigurationMistral, FicheCours, GenerationIA, Question, QuizReponse, QuizSession, Reponse,
+    AnalyseIA, FicheCours, GenerationIA, Question, QuizReponse, QuizSession, Reponse,
 )
-from .outils import CLE_MISTRAL, CasRoute, creer_question, creer_theme
+from .outils import CasRoute, Rep, creer_question, creer_theme, hub_409, modal_json
 
 
 class DemarrerQuizTests(CasRoute):
@@ -133,7 +137,7 @@ class RepondreEtTerminerTests(CasRoute):
         # 1 bonne, 1 fausse, 1 sans réponse.
         self.assertEqual((r.json()['score'], r.json()['nombre_questions']), (1, 3))
         self.assertIsNotNone(r.json()['date_fin'])
-        self.tache_analyse.delay.assert_called_once_with('alice@ssolab.local')
+        self.tache_analyse.delay.assert_called_once_with('alice@ssolab.local', self.sid)
         # Session close : plus de réponse, et terminer une seconde fois ne change rien.
         self.assertEqual(self._repondre(self.multiple, self.m_ok).status_code, 400)
         self.assertEqual(self._repondre(self.vf, self.v_ok).status_code, 400)
@@ -293,6 +297,33 @@ class BanqueDeQuestionsTests(CasRoute):
             self.assertEqual(r.status_code, 400, methode)
         self.assertEqual(sorted(q.reponses.values_list('texte', 'correcte')), avant)
 
+    def test_reponse_unique_avec_plusieurs_bonnes_reponses_refusee(self):
+        """Le quiz présente un QCM unique ou un vrai/faux en boutons radio : avec
+        deux bonnes réponses, la question ne pourrait jamais être réussie."""
+        deux_bonnes = [{'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': True}]
+        for type_question in ('qcm_unique', 'vrai_faux'):
+            with self.subTest(type=type_question):
+                r = self.admin.post('/api/questions/', self._corps(type=type_question, reponses=deux_bonnes),
+                                    format='json')
+                self.assertEqual(r.status_code, 400)
+                self.assertIn('reponses', r.json())
+        self.assertEqual(Question.objects.count(), 0)
+        # Réponses multiples : deux bonnes réponses restent permises.
+        r = self.admin.post('/api/questions/', self._corps(type='qcm_multiple', reponses=deux_bonnes), format='json')
+        self.assertEqual(r.status_code, 201)
+        q = Question.objects.get()
+        # Changer seulement le type relit les réponses enregistrées.
+        r = self.admin.patch(f'/api/questions/{q.id}/', {'type': 'qcm_unique'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        q.refresh_from_db()
+        self.assertEqual(q.type, 'qcm_multiple')
+        # Une seule bonne réponse : le passage en réponse unique est accepté.
+        r = self.admin.patch(f'/api/questions/{q.id}/', {'type': 'qcm_unique', 'reponses': [
+            {'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': False}]}, format='json')
+        self.assertEqual(r.status_code, 200)
+        q.refresh_from_db()
+        self.assertEqual((q.type, q.reponses.filter(correcte=True).count()), ('qcm_unique', 1))
+
     def test_notation_d_une_question_deja_en_base_sans_bonne_reponse(self):
         """Lecture seule — ce que fait la notation si une telle question existe déjà
         (saisie avant le contrôle, ou ligne insérée directement) : aucune réponse
@@ -308,6 +339,38 @@ class BanqueDeQuestionsTests(CasRoute):
         # La lecture ne l'a pas modifiée, et un admin peut toujours la valider ou la rejeter.
         self.assertFalse(ancienne.reponses.filter(correcte=True).exists())
         self.assertEqual(self.admin.post(f'/api/questions/{ancienne.id}/rejeter/').status_code, 200)
+
+
+class ContenuAmorceTests(TestCase):
+    """Questions d'amorçage : la base de test est construite par les migrations."""
+
+    def test_question_du_panneau_de_danger_corrigee_a_l_installation(self):
+        m = importlib.import_module('api.migrations.0010_corriger_question_panneau_danger')
+        self.assertFalse(Question.objects.filter(enonce=m.ANCIEN_ENONCE).exists())
+        q = Question.objects.get(enonce=m.NOUVEL_ENONCE)
+        self.assertEqual(list(q.reponses.filter(correcte=True).values_list('texte', flat=True)), ['Vrai'])
+        self.assertEqual(q.reponses.get(texte='Faux').explication, m.NOUVELLE_EXPLICATION_FAUX)
+
+    def test_correction_sans_toucher_une_question_retouchee(self):
+        m = importlib.import_module('api.migrations.0010_corriger_question_panneau_danger')
+        Question.objects.all().delete()
+        theme = creer_theme('Signalisation de test')
+        ancienne, _, _ = creer_question(theme, m.ANCIEN_ENONCE, bonnes=('Vrai',), fausses=('Faux',), type='vrai_faux')
+        Reponse.objects.filter(question=ancienne, texte='Faux').update(explication=m.ANCIENNE_EXPLICATION_FAUX)
+        retouchee, _, _ = creer_question(theme, 'Énoncé retouché par un administrateur', bonnes=('Vrai',),
+                                         fausses=('Faux',), type='vrai_faux')
+        m.corriger(django_apps, None)
+        ancienne.refresh_from_db()
+        self.assertEqual(ancienne.enonce, m.NOUVEL_ENONCE)
+        self.assertEqual(ancienne.reponses.get(texte='Faux').explication, m.NOUVELLE_EXPLICATION_FAUX)
+        self.assertTrue(ancienne.reponses.get(texte='Vrai').correcte)
+        retouchee.refresh_from_db()
+        self.assertEqual(retouchee.enonce, 'Énoncé retouché par un administrateur')
+        self.assertEqual(retouchee.reponses.get(texte='Faux').explication, 'piège : Faux')
+        # Retour arrière : l'énoncé d'origine revient (0005 le retire par son énoncé).
+        m.revenir(django_apps, None)
+        ancienne.refresh_from_db()
+        self.assertEqual(ancienne.enonce, m.ANCIEN_ENONCE)
 
 
 class IllustrationsTests(CasRoute):
@@ -459,7 +522,7 @@ class IllustrationsTests(CasRoute):
 
 
 class AnalyseDesResultatsTests(CasRoute):
-    """Tâche Celery de fin de quiz, jouée en appel direct."""
+    """Tâche Celery de fin de quiz, jouée en appel direct (sans courtier)."""
 
     def setUp(self):
         super().setUp()
@@ -467,68 +530,115 @@ class AnalyseDesResultatsTests(CasRoute):
         self.questions = [creer_question(self.signal, f'S{i}') for i in range(3)] + [creer_question(self.prio, 'P0')]
 
     def _jouer(self, c, bonnes):
-        """Quiz complet : répond juste aux questions dont l'énoncé est dans `bonnes`."""
+        """Quiz complet : répond juste aux questions dont l'énoncé est dans `bonnes`.
+        Rend l'identifiant de la session."""
         sid = c.post('/api/quiz/demarrer/', {'nombre_questions': 50}, format='json').json()['session']['id']
         for q, ok, ko in self.questions:
             c.post(f'/api/quiz/{sid}/repondre/',
                    {'question': q.id, 'reponses_choisies': ok if q.enonce in bonnes else ko[:1]}, format='json')
         c.post(f'/api/quiz/{sid}/terminer/')
+        return sid
+
+    def _message_envoye(self):
+        (corps,) = self.reseau.messages_envoyes()
+        return corps['messages'][1]['content']
 
     def test_sans_reponse_pas_d_analyse(self):
         tasks.analyser_resultats('alice@ssolab.local')
         self.assertEqual(AnalyseIA.objects.count(), 0)
 
-    def test_statistiques_par_theme_et_repli_sans_mistral(self):
-        self._jouer(self.alice, {'S0'})
-        self._jouer(self.bob, {'S0', 'S1', 'S2', 'P0'})        # ne doit pas entrer dans le bilan d'Alice
-        tasks.analyser_resultats('Alice@SSOLAB.local')
-        analyse = AnalyseIA.objects.get()
-        self.assertEqual(analyse.contenu, {'stats_par_theme': {
-            'Signalisation': {'total': 3, 'correctes': 1, 'taux_reussite': 33},
-            'Priorités': {'total': 1, 'correctes': 0, 'taux_reussite': 0},
-        }})
-        self.assertIn('activez Mistral', analyse.resume_texte)
-        self.Mistral.assert_not_called()
+    def test_le_sub_de_l_eleve_est_memorise_sur_la_session(self):
+        sid = self._jouer(self.alice, {'S0'})
+        self.assertEqual(QuizSession.objects.get(pk=sid).utilisateur_sub, 'sub-alice')
+        self.tache_analyse.delay.assert_called_with('alice@ssolab.local', sid)
+        # Session commencée avant le déploiement (sans sub) : l'élève le donne en terminant.
+        session = QuizSession.objects.create(utilisateur_email='alice@ssolab.local')
+        self.alice.post(f'/api/quiz/{session.id}/terminer/')
+        self.assertEqual(QuizSession.objects.get(pk=session.id).utilisateur_sub, 'sub-alice')
 
-    def test_diagnostic_mistral_et_contexte_transmis(self):
-        self.activer_mistral()
-        self.mistral_repond(json.dumps({'resume': 'Bravo, continuez.', 'points_faibles': ['Priorités']}))
-        self._jouer(self.alice, {'S0', 'S1'})
-        tasks.analyser_resultats('alice@ssolab.local')
+    def test_statistiques_par_theme_et_repli_ia_pas_activee(self):
+        sid = self._jouer(self.alice, {'S0'})
+        self._jouer(self.bob, {'S0', 'S1', 'S2', 'P0'})        # ne doit pas entrer dans le bilan d'Alice
+        reseau = self.reseau_ia(hub=[hub_409('not_ready')])
+        tasks.analyser_resultats('Alice@SSOLAB.local', sid)
+        analyse = AnalyseIA.objects.get()
+        self.assertEqual(analyse.contenu, {
+            'stats_par_theme': {
+                'Signalisation': {'total': 3, 'correctes': 1, 'taux_reussite': 33},
+                'Priorités': {'total': 1, 'correctes': 0, 'taux_reussite': 0},
+            },
+            'erreur_ia': {'code': 'ai_not_ready', 'detail': "L'IA de cette application n'est pas activée pour ce compte.",
+                          'manage_url': '/oauth-hub/ai?app=code-route'},
+        })
+        self.assertIn("activez l'IA de cette application", analyse.resume_texte)
+        self.assertEqual(reseau.vers('modal'), [])
+
+    def test_diagnostic_paye_par_l_eleve_et_contexte_transmis(self):
+        sid = self._jouer(self.alice, {'S0', 'S1'})
+        reseau = self.reseau_ia(modal=[modal_json({
+            'points_forts': [], 'points_faibles': ['Priorités'], 'plan_revision': [],
+            'fiches_a_relire': [], 'resume': 'Bravo, continuez.'})])
+        tasks.analyser_resultats('alice@ssolab.local', sid)
         analyse = AnalyseIA.objects.get()
         self.assertEqual(analyse.resume_texte, 'Bravo, continuez.')
         self.assertEqual(analyse.contenu['diagnostic']['points_faibles'], ['Priorités'])
         self.assertEqual(analyse.contenu['stats_par_theme']['Signalisation']['taux_reussite'], 67)
-        envoi = self.mistral.chat.complete.call_args.kwargs
-        self.assertEqual(envoi['model'], 'mistral-test')
-        message = envoi['messages'][1]['content']
+        self.assertNotIn('erreur_ia', analyse.contenu)
+        # Qui paie : l'élève (sub mémorisé), par le compte de service — jamais un jeton.
+        (_, _, kw), = reseau.vers('hub')
+        self.assertEqual(kw['json'], {'on_behalf_of': 'sub-alice'})
+        self.assertEqual(kw['headers'], {'Authorization': 'Bearer jeton-du-service'})
+        (_, _, kw), = reseau.vers('keycloak')
+        self.assertEqual((kw['data']['grant_type'], kw['data']['client_id']),
+                         ('client_credentials', 'code-route-admin'))
+        # Réponse JSON structurée demandée au modèle.
+        (corps,) = reseau.messages_envoyes()
+        self.assertEqual(corps['response_format']['type'], 'json_schema')
+        self.assertNotIn('model', corps)
+        message = self._message_envoye()
         self.assertIn('- Signalisation : 2/3 bonnes réponses (67%)', message)
         # Les questions ratées, avec le piège de la réponse choisie — pas les réussies.
         self.assertIn('« S2 » — piège : piège : Cédez', message)
         self.assertIn('« P0 »', message)
         self.assertNotIn('« S0 »', message)
-        self.Mistral.assert_called_with(api_key=CLE_MISTRAL)
         # Rendu par « Mon bilan ».
         self.assertEqual(self.alice.get('/api/mon-bilan/').json()['resume_texte'], 'Bravo, continuez.')
 
-    def test_panne_mistral_le_bilan_existe_quand_meme(self):
-        self.activer_mistral()
-        self.mistral.chat.complete.side_effect = RuntimeError('503 Service Unavailable')
-        self._jouer(self.alice, set())
-        tasks.analyser_resultats('alice@ssolab.local')
-        analyse = AnalyseIA.objects.get()
-        self.assertIn("n'a pas pu être générée", analyse.resume_texte)
-        self.assertNotIn('diagnostic', analyse.contenu)
-        self.assertEqual(self.mistral.chat.complete.call_count, 3)      # 1 essai + 2 reprises
+    def test_sans_sub_memorise_aucun_appel(self):
+        """Tâche mise en file avant le déploiement (sans identifiant de session), ou
+        identifiant de la session d'un autre : personne à faire payer, repli sans appel."""
+        sid_alice = self._jouer(self.alice, set())
+        self._jouer(self.bob, set())
+        for email, args in (('alice@ssolab.local', ()), ('bob@ssolab.local', (sid_alice,))):
+            with self.subTest(email=email, args=args):
+                reseau = self.reseau_ia(modal=[modal_json({'resume': 'x'})])
+                tasks.analyser_resultats(email, *args)
+                self.assertEqual(reseau.appels, [])
+                analyse = AnalyseIA.objects.get(utilisateur_email=email)
+                self.assertEqual(analyse.contenu['erreur_ia']['code'], 'ai_not_ready')
+
+    def test_panne_de_l_ia_le_bilan_existe_quand_meme(self):
+        sid = self._jouer(self.alice, set())
+        for rep, code in ((Rep(503), 'ai_warming'), (modal_json('pas du json'), 'ai_bad_response'),
+                          (modal_json({'resume': 'x'}, finish='length'), 'ai_bad_response'),
+                          (Rep(401), 'ai_unavailable')):
+            with self.subTest(code=code):
+                AnalyseIA.objects.all().delete()
+                self.reseau_ia(modal=[rep])
+                tasks.analyser_resultats('alice@ssolab.local', sid)
+                analyse = AnalyseIA.objects.get()
+                self.assertIn("n'a pas pu être générée", analyse.resume_texte)
+                self.assertNotIn('diagnostic', analyse.contenu)
+                self.assertEqual(analyse.contenu['erreur_ia']['code'], code)
+                self.assertNotIn('manage_url', analyse.contenu['erreur_ia'])
 
     def test_questions_ratees_bornees_aux_plus_recentes(self):
-        self.activer_mistral()
-        self.mistral_repond('{"resume": "ok"}')
         self.questions = [creer_question(self.signal, f'N{i:02d}') for i in range(20)]
-        self._jouer(self.alice, set())
-        tasks.analyser_resultats('alice@ssolab.local')
-        message = self.mistral.chat.complete.call_args.kwargs['messages'][1]['content']
-        self.assertEqual(message.count('— piège :'), tasks.NB_QUESTIONS_RATEES_CONTEXTE)
+        sid = self._jouer(self.alice, set())
+        self.reseau_ia(modal=[modal_json({'points_forts': [], 'points_faibles': [], 'plan_revision': [],
+                                          'fiches_a_relire': [], 'resume': 'ok'})])
+        tasks.analyser_resultats('alice@ssolab.local', sid)
+        self.assertEqual(self._message_envoye().count('— piège :'), tasks.NB_QUESTIONS_RATEES_CONTEXTE)
 
 
 class GenerationDeQuestionsTests(CasRoute):
@@ -551,7 +661,11 @@ class GenerationDeQuestionsTests(CasRoute):
         creer_question(creer_theme('Autre'), 'Exemple autre thème')
 
     def _generation(self, **plus):
+        plus.setdefault('owner_sub', 'sub-admin')
         return GenerationIA.objects.create(theme=self.theme, difficulte='facile', nombre_demande=4, **plus)
+
+    def _ia_repond(self, objet, **kw):
+        return self.reseau_ia(modal=[modal_json(objet, **kw)])
 
     def test_lancement_borne_et_tache_envoyee(self):
         url = '/api/generation-ia/lancer/'
@@ -561,31 +675,40 @@ class GenerationDeQuestionsTests(CasRoute):
                                                'nombre_demande': 'plein'}, format='json').status_code, 400)
         self.tache_generation.delay.assert_not_called()
         self.assertEqual(GenerationIA.objects.count(), 0)
+        self.reseau_ia()
         for demande, attendu in ((3, 3), (0, 1), (500, 20), (None, 5)):
+            # `deepsearch` (retiré, D5) : accepté et ignoré.
             corps = {'theme_id': self.theme.id, 'difficulte': 'moyen', 'deepsearch': True}
             if demande is not None:
                 corps['nombre_demande'] = demande
             r = self.admin.post(url, corps, format='json')
             self.assertEqual((r.status_code, r.json()['nombre_demande'], r.json()['statut'], r.json()['deepsearch']),
-                             (201, attendu, 'en_cours', True))
+                             (201, attendu, 'en_cours', False))
             self.tache_generation.delay.assert_called_with(r.json()['id'])
+            # Qui paie : l'administrateur qui lance, mémorisé pour la tâche.
+            self.assertEqual(GenerationIA.objects.get(pk=r.json()['id']).owner_sub, 'sub-admin')
+        self.assertEqual(self.reseau.vers('modal'), [])          # vérification sans appel au modèle
 
     def test_sans_exemple_valide_pas_d_appel_a_l_ia(self):
-        self.activer_mistral()
-        g = GenerationIA.objects.create(theme=self.theme, difficulte='moyen', nombre_demande=3)
+        reseau = self._ia_repond(self.PRODUCTION)
+        g = GenerationIA.objects.create(theme=self.theme, difficulte='moyen', nombre_demande=3, owner_sub='sub-admin')
         tasks.generer_questions(g.id)
         g.refresh_from_db()
-        self.assertEqual(g.statut, 'erreur')
+        self.assertEqual((g.statut, g.erreur_code), ('erreur', ''))
         self.assertIn('amorçage manuel', g.erreur_message)
-        self.Mistral.assert_not_called()
+        self.assertEqual(reseau.appels, [])
 
     def test_questions_produites_proposees_jamais_validees(self):
-        self.activer_mistral()
-        self.mistral_repond(json.dumps(self.PRODUCTION))
+        reseau = self._ia_repond(self.PRODUCTION)
         g = self._generation()
         tasks.generer_questions(g.id)
         g.refresh_from_db()
-        self.assertEqual((g.statut, g.nombre_genere, g.modele, g.erreur_message), ('terminee', 2, 'mistral-test', ''))
+        self.assertEqual((g.statut, g.nombre_genere, g.modele, g.erreur_message, g.erreur_code),
+                         ('terminee', 2, tasks.MODELE_IA, '', ''))
+        # Qui paie : l'administrateur qui a lancé la génération (sub mémorisé).
+        (_, _, kw), = reseau.vers('hub')
+        self.assertEqual(kw['json'], {'on_behalf_of': 'sub-admin'})
+        self.assertEqual(kw['headers'], {'Authorization': 'Bearer jeton-du-service'})
         produites = Question.objects.filter(generation=g).order_by('id')
         self.assertEqual([q.enonce for q in produites], ['Nouvelle 1', 'Nouvelle 2'])
         for q in produites:
@@ -603,11 +726,10 @@ class GenerationDeQuestionsTests(CasRoute):
         self.assertEqual([q['id'] for q in tirees], [self.exemple.id])
         # Le suivi rend les questions produites à l'administrateur.
         suivi = self.admin.get(f'/api/generation-ia/{g.id}/statut/').json()
-        self.assertEqual((suivi['statut'], len(suivi['questions'])), ('terminee', 2))
+        self.assertEqual((suivi['statut'], len(suivi['questions']), suivi['manage_url']), ('terminee', 2, None))
 
     def test_rien_d_exploitable(self):
-        self.activer_mistral()
-        self.mistral_repond(json.dumps({'questions': self.PRODUCTION['questions'][1:3]}))
+        self._ia_repond({'questions': self.PRODUCTION['questions'][1:3]})
         g = self._generation()
         tasks.generer_questions(g.id)
         g.refresh_from_db()
@@ -615,62 +737,60 @@ class GenerationDeQuestionsTests(CasRoute):
         self.assertIn('aucune question exploitable', g.erreur_message)
         self.assertEqual(Question.objects.filter(origine='ia').count(), 0)
 
-    def test_mistral_absent_ou_en_panne(self):
+    def test_reponse_unique_avec_plusieurs_bonnes_reponses_ecartee(self):
+        """Filtre de la PR #5, conservé avec l'IA du lab."""
+        deux_bonnes = [{'texte': 'a', 'correcte': True}, {'texte': 'b', 'correcte': True}]
+        self._ia_repond({'questions': [
+            {'enonce': 'Unique à deux bonnes', 'type': 'qcm_unique', 'reponses': deux_bonnes},
+            {'enonce': 'Vrai-faux à deux bonnes', 'type': 'vrai_faux', 'reponses': deux_bonnes},
+            {'enonce': 'Sans type, deux bonnes', 'reponses': deux_bonnes},
+            {'enonce': 'Multiple à deux bonnes', 'type': 'qcm_multiple', 'reponses': deux_bonnes},
+        ]})
         g = self._generation()
-        tasks.generer_questions(g.id)          # aucune clé active
-        g.refresh_from_db()
-        self.assertEqual(g.statut, 'erreur')
-        self.assertIn('Aucune clé Mistral active', g.erreur_message)
-        self.assertIn('Exemple validé', g.prompt_utilise)
-
-        self.activer_mistral()
-        self.mistral.chat.complete.side_effect = RuntimeError('401 Unauthorized')
-        g2 = self._generation()
-        tasks.generer_questions(g2.id)
-        g2.refresh_from_db()
-        self.assertEqual(g2.statut, 'erreur')
-        self.assertIn('Appel Mistral en échec', g2.erreur_message)
-        self.assertEqual(self.mistral.chat.complete.call_count, 1)      # clé refusée : pas de reprise
-
-        self.mistral_repond('Voici vos questions : …')
-        g3 = self._generation()
-        tasks.generer_questions(g3.id)
-        g3.refresh_from_db()
-        self.assertEqual(g3.statut, 'erreur')
-        self.assertIn('JSON invalide', g3.erreur_message)
-
-    def test_recherche_web_facultative(self):
-        self.activer_mistral()
-        self.mistral_repond(json.dumps(self.PRODUCTION))
-        # Recherche réussie : son texte complète le prompt.
-        self.mistral.beta.conversations.start.return_value = mock.Mock(
-            conversation_id='c1', outputs=[mock.Mock(type='message.output', content='Limite : 50 km/h en ville.')])
-        g = self._generation(deepsearch=True)
         tasks.generer_questions(g.id)
         g.refresh_from_db()
-        self.assertEqual(g.statut, 'terminee')
-        self.assertIn('Contexte vérifié par recherche web', g.prompt_utilise)
-        self.assertIn('Limite : 50 km/h en ville.', g.prompt_utilise)
-        self.assertEqual(self.mistral.beta.agents.create.call_args.kwargs['tools'], [{'type': 'web_search'}])
-        # Recherche en panne : la génération se fait quand même, sans ce contexte.
-        self.mistral.beta.agents.create.side_effect = RuntimeError('400 web_search indisponible')
-        g2 = self._generation(deepsearch=True)
-        tasks.generer_questions(g2.id)
-        g2.refresh_from_db()
-        self.assertEqual((g2.statut, g2.nombre_genere), ('terminee', 2))
-        self.assertNotIn('Contexte vérifié', g2.prompt_utilise)
-        # Sans l'option, aucune recherche.
-        self.mistral.beta.agents.create.reset_mock()
-        tasks.generer_questions(self._generation().id)
-        self.mistral.beta.agents.create.assert_not_called()
+        self.assertEqual((g.statut, g.nombre_genere), ('terminee', 1))
+        self.assertEqual(list(Question.objects.filter(generation=g).values_list('enonce', 'type')),
+                         [('Multiple à deux bonnes', 'qcm_multiple')])
+
+    def test_echec_de_l_ia_enregistre_son_code(self):
+        cas = [
+            ({'hub': [hub_409('not_ready')]}, 'ai_not_ready', '/oauth-hub/ai?app=code-route'),
+            ({'hub': [hub_409('budget_reached')]}, 'ai_budget', '/oauth-hub/ai?app=code-route'),
+            ({'hub': [Rep(403, {'code': 'forbidden'})]}, 'ai_not_allowed', None),
+            ({'modal': [Rep(503)]}, 'ai_warming', None),
+            ({'modal': [requests.Timeout('https://faux--code-route-chat.modal.run lent')]}, 'ai_timeout', None),
+            ({'modal': [Rep(401)]}, 'ai_unavailable', None),
+            ({'modal': [modal_json('Voici vos questions : …')]}, 'ai_bad_response', None),
+            ({'modal': [modal_json(self.PRODUCTION, finish='length')]}, 'ai_bad_response', None),
+            ({'modal': [modal_json({'pas_de_questions': 1})]}, 'ai_bad_response', None),
+        ]
+        for files, code, manage_url in cas:
+            with self.subTest(code=code):
+                self.reseau_ia(**files)
+                g = self._generation()
+                tasks.generer_questions(g.id)
+                g.refresh_from_db()
+                self.assertEqual((g.statut, g.erreur_code), ('erreur', code))
+                self.assertIn('Exemple validé', g.prompt_utilise)
+                suivi = self.admin.get(f'/api/generation-ia/{g.id}/statut/').json()
+                self.assertEqual((suivi['erreur_code'], suivi['manage_url']), (code, manage_url))
+                self.assertNotIn('modal.run', suivi['erreur_message'])
+        self.assertEqual(Question.objects.filter(origine='ia').count(), 0)
+
+    def test_generation_sans_lanceur_connu_aucun_appel(self):
+        """Lancée avant le déploiement (pas de `owner_sub`) : personne à faire payer."""
+        reseau = self._ia_repond(self.PRODUCTION)
+        g = self._generation(owner_sub='')
+        tasks.generer_questions(g.id)
+        g.refresh_from_db()
+        self.assertEqual((g.statut, g.erreur_code), ('erreur', 'ai_not_ready'))
+        self.assertEqual(reseau.appels, [])
 
     def test_reponse_de_forme_inattendue_ne_laisse_pas_la_generation_en_cours(self):
         """Corrigé le 2026-10-11 : une exception dans la tâche laissait « en_cours » pour toujours."""
-        self.activer_mistral()
         formes = [
             {'questions': ['Une question en texte libre']},
-            ['pas', 'un', 'objet'],
-            {'questions': {'enonce': 'un objet au lieu d\'une liste'}},
             {'questions': [{'enonce': 'x', 'reponses': 'oui'}]},
             {'questions': [{'enonce': 'x', 'reponses': [{'texte': None, 'correcte': True}]}]},
             # La première est bonne, la seconde casse : rien du lot n'est gardé.
@@ -678,137 +798,18 @@ class GenerationDeQuestionsTests(CasRoute):
         ]
         for forme in formes:
             with self.subTest(forme=forme):
-                self.mistral_repond(json.dumps(forme))
+                self._ia_repond(forme)
                 g = self._generation()
                 tasks.generer_questions(g.id)
                 g.refresh_from_db()
-                self.assertEqual((g.statut, g.nombre_genere), ('erreur', 0))
+                self.assertEqual((g.statut, g.nombre_genere, g.erreur_code), ('erreur', 0, 'ai_bad_response'))
                 self.assertIn('forme inattendue', g.erreur_message)
                 self.assertEqual(Question.objects.filter(origine='ia').count(), 0)
-
-
-class ClientMistralTests(CasRoute):
-
-    def test_cle_absente_ou_configuration_inactive(self):
-        for actif, cle in ((False, CLE_MISTRAL), (True, ''), (False, '')):
-            with self.subTest(actif=actif, cle=bool(cle)):
-                cfg = ConfigurationMistral.get()
-                cfg.actif, cfg.api_key = actif, cle
-                cfg.save()
-                for appel in (lambda: mistral_client.completer_json('s', 'm', {}),
-                              lambda: mistral_client.demarrer_conversation('i', 'm'),
-                              lambda: mistral_client.continuer_conversation('c', 'm')):
-                    with self.assertRaises(mistral_client.MistralNonConfigure):
-                        appel()
-        self.Mistral.assert_not_called()
-
-    def test_reprises_sur_erreur_passagere_seulement(self):
-        self.activer_mistral(modele='   ')
-        ok = mock.Mock(choices=[mock.Mock(message=mock.Mock(content='{"a": 1}'))])
-        self.mistral.chat.complete.side_effect = [RuntimeError('429 Too Many Requests'), RuntimeError('timeout'), ok]
-        self.assertEqual(mistral_client.completer_json('sys', 'msg', {'type': 'object'}), {'a': 1})
-        self.assertEqual([c.args[0] for c in self.sommeil.call_args_list], mistral_client.RETRY_DELAYS)
-        envoi = self.mistral.chat.complete.call_args.kwargs
-        self.assertEqual(envoi['model'], 'mistral-large-latest')        # modèle vide : valeur par défaut
-        self.assertEqual(envoi['response_format'], {'type': 'json_object'})
-        self.assertIn('sys', envoi['messages'][0]['content'])
-
-        self.sommeil.reset_mock()
-        self.mistral.chat.complete.side_effect = [RuntimeError('401 Unauthorized'), ok]
-        with self.assertRaises(mistral_client.MistralError):
-            mistral_client.completer_json('s', 'm', {})
-        self.sommeil.assert_not_called()
-
-        self.mistral.chat.complete.side_effect = RuntimeError('503')
-        self.mistral.chat.complete.reset_mock(side_effect=False)
-        with self.assertRaises(mistral_client.MistralError):
-            mistral_client.completer_json('s', 'm', {})
-        self.assertEqual(self.mistral.chat.complete.call_count, 3)
-
-    def test_lecture_d_une_reponse_de_conversation(self):
-        lire = mistral_client._parser_reponse_conversation
-        simple = mock.Mock(conversation_id='c1', outputs=[
-            mock.Mock(type='tool.execution', content='ignoré'),
-            mock.Mock(type='message.output', content='  Bonjour.  ')])
-        self.assertEqual(lire(simple), {'conversation_id': 'c1', 'texte': 'Bonjour.', 'citations': []})
-        morceaux = mock.Mock(conversation_id=None, outputs=[mock.Mock(type='message.output', content=[
-            mock.Mock(type='text', text='En ville : '),
-            mock.Mock(type='tool_reference', title='Légifrance', url='https://legifrance.test/r413'),
-            mock.Mock(type='text', text='50 km/h.')])])
-        self.assertEqual(lire(morceaux, conversation_id_repli='c9'), {
-            'conversation_id': 'c9', 'texte': 'En ville : 50 km/h.',
-            'citations': [{'title': 'Légifrance', 'url': 'https://legifrance.test/r413'}]})
-        self.assertEqual(lire(mock.Mock(conversation_id='c', outputs=None))['texte'], '')
-
-
-class AssistantFichesTests(CasRoute):
-
-    URL = '/api/assistant-fiches/message/'
-
-    def setUp(self):
-        super().setUp()
-        self.theme = creer_theme()
-        FicheCours.objects.create(theme=self.theme, titre='Le stop', contenu='Arrêt absolu.', ordre=1)
-        FicheCours.objects.create(theme=creer_theme('Autre'), titre='Hors thème', contenu='x')
-        self.activer_mistral()
-        self.mistral.beta.agents.create.return_value = mock.Mock(id='agent-1')
-
-    def _reponse(self, texte, conversation_id='conv-1'):
-        r = mock.Mock(conversation_id=conversation_id, outputs=[mock.Mock(type='message.output', content=texte)])
-        self.mistral.beta.conversations.start.return_value = r
-        self.mistral.beta.conversations.append.return_value = r
-
-    def test_premier_message_avec_les_fiches_du_theme_en_contexte(self):
-        self._reponse('Que voulez-vous corriger ?')
-        r = self.admin.post(self.URL, {'message': ' Relis la fiche ', 'theme_id': self.theme.id}, format='json')
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {'conversation_id': 'conv-1', 'reponse_texte': 'Que voulez-vous corriger ?',
-                                    'proposition': None, 'citations': []})
-        agent = self.mistral.beta.agents.create.call_args.kwargs
-        self.assertIn('Le stop', agent['instructions'])
-        self.assertIn('Arrêt absolu.', agent['instructions'])
-        self.assertNotIn('Hors thème', agent['instructions'])
-        self.assertEqual((agent['tools'], agent['model']), ([], 'mistral-test'))
-        self.mistral.beta.conversations.start.assert_called_once_with(agent_id='agent-1', inputs='Relis la fiche')
-
-    def test_recherche_web_a_la_demande(self):
-        self._reponse('ok')
-        self.admin.post(self.URL, {'message': 'x', 'theme_id': self.theme.id, 'deepsearch': True}, format='json')
-        self.assertEqual(self.mistral.beta.agents.create.call_args.kwargs['tools'], [{'type': 'web_search'}])
-
-    def test_suite_de_conversation(self):
-        self._reponse('Suite.', conversation_id=None)
-        r = self.admin.post(self.URL, {'message': 'continue', 'conversation_id': 'conv-7'}, format='json')
-        self.assertEqual((r.status_code, r.json()['conversation_id']), (200, 'conv-7'))
-        self.mistral.beta.conversations.append.assert_called_once_with(conversation_id='conv-7', inputs='continue')
-        self.mistral.beta.agents.create.assert_not_called()
-
-    def test_proposition_extraite_jamais_appliquee(self):
-        proposition = {'action': 'modifier', 'fiche_id': 1, 'titre': 'Le stop', 'contenu': 'Arrêt {absolu}.',
-                       'illustration_credit': ''}
-        cas = [
-            (f'Voici.\n```json\n{json.dumps(proposition)}\n```', proposition),
-            ('```json\n{"action": "supprimer", "fiche_id": 1}\n```', None),      # action hors liste
-            ('```json\n{"action": "creer", \n```', None),                         # JSON cassé
-            ('{"action": "creer"} sans bloc de code', None),
-            ('Une simple question ?', None),
-        ]
-        for texte, attendu in cas:
-            with self.subTest(texte=texte[:30]):
-                self._reponse(texte)
-                r = self.admin.post(self.URL, {'message': 'x', 'theme_id': self.theme.id}, format='json')
-                self.assertEqual(r.json()['proposition'], attendu)
-        # Rien n'est écrit : c'est l'administrateur qui applique.
-        self.assertEqual(FicheCours.objects.get(theme=self.theme).contenu, 'Arrêt absolu.')
-        self.assertEqual(FicheCours.objects.count(), 2)
-
-    def test_demandes_refusees_et_pannes(self):
-        self.assertEqual(self.admin.post(self.URL, {'message': '  ', 'theme_id': self.theme.id}, format='json').status_code, 400)
-        self.assertEqual(self.admin.post(self.URL, {'message': 'x', 'theme_id': 999999}, format='json').status_code, 404)
-        self.Mistral.assert_not_called()
-        self.mistral.beta.agents.create.side_effect = RuntimeError('500')
-        self.assertEqual(self.admin.post(self.URL, {'message': 'x', 'theme_id': self.theme.id}, format='json').status_code, 502)
-        ConfigurationMistral.objects.update(actif=False)
-        r = self.admin.post(self.URL, {'message': 'x', 'theme_id': self.theme.id}, format='json')
-        self.assertEqual(r.status_code, 400)
-        self.assertIn('Aucune clé Mistral active', r.json()['detail'])
+        # Pas un objet, ou `questions` qui n'est pas une liste : refusé dès la lecture.
+        for forme in (['pas', 'un', 'objet'], {'questions': {'enonce': "un objet au lieu d'une liste"}}):
+            with self.subTest(forme=forme):
+                self._ia_repond(forme)
+                g = self._generation()
+                tasks.generer_questions(g.id)
+                g.refresh_from_db()
+                self.assertEqual((g.statut, g.erreur_code), ('erreur', 'ai_bad_response'))

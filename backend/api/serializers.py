@@ -1,8 +1,9 @@
 from rest_framework import serializers
 
+from . import lab_ai
 from .models import (
     Theme, FicheCours, SiteExterne, Question, Reponse, QuizSession, QuizReponse,
-    ConfigurationMistral, AnalyseIA, GenerationIA,
+    AnalyseIA, GenerationIA,
 )
 
 
@@ -56,6 +57,10 @@ class SiteExterneSerializer(serializers.ModelSerializer):
 
 # ── Banque de questions (admin) ─────────────────────────────────────────────
 
+# Types de question où l'usager ne coche qu'une case (boutons radio du quiz).
+TYPES_REPONSE_UNIQUE = ('qcm_unique', 'vrai_faux')
+
+
 class ReponseAdminSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(required=False)
 
@@ -96,6 +101,24 @@ class QuestionAdminSerializer(serializers.ModelSerializer):
         if not any(r.get('correcte') for r in value):
             raise serializers.ValidationError('Au moins une réponse doit être marquée correcte.')
         return value
+
+    def validate(self, attrs):
+        # QCM à réponse unique et vrai/faux : le quiz propose des boutons radio,
+        # une seule case cochable — avec deux bonnes réponses, la question ne
+        # peut jamais être réussie. Type et réponses lus sur l'instance quand
+        # une modification partielle ne les renvoie pas.
+        type_question = attrs.get('type', getattr(self.instance, 'type', None))
+        if 'reponses' in attrs:
+            nb_bonnes = sum(1 for r in attrs['reponses'] if r.get('correcte'))
+        elif self.instance is not None:
+            nb_bonnes = self.instance.reponses.filter(correcte=True).count()
+        else:
+            nb_bonnes = 0
+        if type_question in TYPES_REPONSE_UNIQUE and nb_bonnes > 1:
+            raise serializers.ValidationError({'reponses': [
+                'Une question à réponse unique (QCM unique ou vrai/faux) a une seule bonne réponse.',
+            ]})
+        return attrs
 
     def create(self, validated_data):
         reponses_data = validated_data.pop('reponses')
@@ -207,35 +230,7 @@ class QuizSessionDetailSerializer(serializers.ModelSerializer):
         ]
 
 
-# ── Mistral (Lot 3) ──────────────────────────────────────────────────────────
-
-class ConfigurationMistralSerializer(serializers.ModelSerializer):
-    """`api_key` en écriture seule (jamais renvoyé par l'API, cf. brief) —
-    `has_key` indique juste sa présence, comme restauration/robot-lab."""
-
-    api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    has_key = serializers.SerializerMethodField()
-
-    class Meta:
-        model = ConfigurationMistral
-        fields = ['actif', 'api_key', 'has_key', 'modele', 'updated_at']
-        read_only_fields = ['updated_at']
-
-    def get_has_key(self, obj) -> bool:
-        return bool(obj.api_key)
-
-    def update(self, instance, validated_data):
-        # Une chaîne vide dans api_key ne doit jamais effacer une clé déjà
-        # enregistrée : le formulaire Paramétrage la laisse vide par défaut
-        # (write-only, jamais réaffichée) pour ne pas changer la clé par erreur.
-        nouvelle_cle = validated_data.pop('api_key', '')
-        if nouvelle_cle:
-            instance.api_key = nouvelle_cle
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-        return instance
-
+# ── Bilan IA (Lot 3) ─────────────────────────────────────────────────────────
 
 class AnalyseIASerializer(serializers.ModelSerializer):
     class Meta:
@@ -247,14 +242,25 @@ class AnalyseIASerializer(serializers.ModelSerializer):
 
 class GenerationIASerializer(serializers.ModelSerializer):
     theme_nom = serializers.CharField(source='theme.nom', read_only=True)
+    # Lien « Activer l'IA de cette application » quand l'IA du lab a refusé
+    # (`ai_not_ready`, `ai_budget`) ; `null` sinon.
+    manage_url = serializers.SerializerMethodField()
 
     class Meta:
         model = GenerationIA
         fields = [
             'id', 'theme', 'theme_nom', 'difficulte', 'date', 'modele',
-            'nombre_demande', 'nombre_genere', 'statut', 'erreur_message', 'deepsearch',
+            'nombre_demande', 'nombre_genere', 'statut', 'erreur_message', 'erreur_code',
+            'manage_url', 'deepsearch',
         ]
-        read_only_fields = ['date', 'modele', 'nombre_genere', 'statut', 'erreur_message']
+        read_only_fields = ['date', 'modele', 'nombre_genere', 'statut', 'erreur_message',
+                            'erreur_code', 'deepsearch']
+
+    def get_manage_url(self, obj) -> str | None:
+        code = (obj.erreur_code or '').removeprefix('ai_')
+        if code in ('not_ready', 'budget'):
+            return lab_ai.LabAIError(code).manage_url
+        return None
 
 
 class GenerationIADetailSerializer(GenerationIASerializer):

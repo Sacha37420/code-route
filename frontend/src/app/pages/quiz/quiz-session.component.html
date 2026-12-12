@@ -76,6 +76,9 @@
           <button class="btn-primary" type="button" (click)="suivant()">
             {{ estDerniere ? 'Terminer le quiz' : 'Question suivante' }}
           </button>
+          @if (erreurEnvoi()) {
+            <p class="erreur-envoi" role="alert">{{ erreurEnvoi() }}</p>
+          }
         </div>
       }
     </div>

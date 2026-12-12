@@ -57,7 +57,7 @@ export class ThemeListComponent implements OnInit {
   }
 
   supprimer(theme: Theme): void {
-    if (!confirm(`Supprimer le thème « ${theme.nom} » et toutes ses fiches ?`)) return;
+    if (!confirm(`Supprimer le thème « ${theme.nom} » ? Ses fiches, ses questions et les réponses déjà données à ces questions dans les quiz seront supprimées aussi.`)) return;
     this.api.deleteTheme(theme.id).subscribe(() => this.load());
   }
 }

@@ -46,7 +46,7 @@ class SerrureTests(CasRoute):
         # ADMIN_EMAILS décide de l'administration, jamais de l'entrée.
         r = client('admin', groups=[], email=ADMIN).get(ROUTE)
         self.assertEqual(r.status_code, 403)
-        r = client('admin', azp='admin-cli', email=ADMIN).get('/api/configuration-mistral/')
+        r = client('admin', azp='admin-cli', email=ADMIN).get('/api/generation-ia/')
         self.assertEqual(r.status_code, 403)
 
     def test_jeton_expire_refuse(self):
@@ -116,7 +116,7 @@ class InventaireTests(CasRoute):
             '/api/questions/', '/api/questions/1/', '/api/questions/1/illustration/',
             '/api/questions/1/valider/', '/api/questions/1/rejeter/',
             '/api/quiz/demarrer/', '/api/quiz/historique/', '/api/quiz/1/', '/api/quiz/1/repondre/',
-            '/api/quiz/1/terminer/', '/api/configuration-mistral/', '/api/mon-bilan/',
+            '/api/quiz/1/terminer/', '/api/mon-bilan/',
             '/api/generation-ia/', '/api/generation-ia/lancer/', '/api/generation-ia/1/statut/',
             '/api/assistant-fiches/message/',
         ]
@@ -128,8 +128,9 @@ class InventaireTests(CasRoute):
                     self.assertEqual(getattr(etranger, methode)(route, {}, format='json').status_code, 403)
         self.tache_generation.delay.assert_not_called()
         # Garde-fou : une route ajoutée dans api/urls.py doit passer par cette liste.
+        # 13 : `configuration-mistral/` retirée avec la clé (chantier « modal-ia »).
         from api import urls
-        self.assertEqual(len(urls.urlpatterns), 14)
+        self.assertEqual(len(urls.urlpatterns), 13)
         self.assertEqual(len(urls.router.registry), 4)
 
     def test_documentation_d_api_absente_hors_debug(self):
