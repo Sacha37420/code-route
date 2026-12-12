@@ -7,10 +7,13 @@ from decouple import config
 # ── Sécurité ──────────────────────────────────────────────────────────────────
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-code_route-change-in-production')
 DEBUG = config('DEBUG', default=False, cast=bool)
-# Clé Fernet du coffre (api/fields.py) — distincte de SECRET_KEY, SANS valeur par
-# défaut : faire tourner SECRET_KEY ne doit plus jamais toucher aux secrets
-# stockés. Posée dans .env par l'administrateur du lab.
-VAULT_ENCRYPTION_KEY = config('VAULT_ENCRYPTION_KEY')
+# Clé Fernet de l'ancien coffre (api/fields.py). Le seul champ chiffré (clé Mistral,
+# `ConfigurationMistral`) a été purgé puis supprimé le 2026-12-12 (chantier modal-ia,
+# migrations 0011-0012) : plus aucun code ne la lit à l'exécution. `api/fields.py` reste
+# parce que les migrations 0001 et 0009 l'importent ; 0009 n'appelle `encrypt` que pour
+# une ligne de coffre existante — une base restaurée d'avant 0009 avec une clé enregistrée
+# demanderait donc encore cette valeur (migrate échouerait bruyamment sans elle).
+VAULT_ENCRYPTION_KEY = config('VAULT_ENCRYPTION_KEY', default='')
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*').split(',')
 
 # ── Reverse proxy (Caddy) ──────────────────────────────────────────────────────
@@ -206,5 +209,5 @@ LAB_AI_OAUTH_HUB_URL = config('LAB_AI_OAUTH_HUB_URL', default='http://oauth-hub-
 LAB_AI_SERVICE_CLIENT_ID = config('LAB_AI_SERVICE_CLIENT_ID', default=config('KEYCLOAK_ADMIN_CLIENT_ID', default=''))
 LAB_AI_SERVICE_CLIENT_SECRET = config('LAB_AI_SERVICE_CLIENT_SECRET', default=config('KEYCLOAK_ADMIN_CLIENT_SECRET', default=''))
 LAB_AI_KEYCLOAK_TOKEN_URL = config('LAB_AI_KEYCLOAK_TOKEN_URL', default='http://keycloak:8080/realms/ssolab/protocol/openid-connect/token')
-LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=90, cast=int)
-LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=120, cast=int)
+LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=55, cast=int)
+LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=55, cast=int)

@@ -13,7 +13,8 @@ python manage.py test
 
 ## Lot 1 — Existant : fiches, quiz, bilan, génération de questions   ·   statut : livré
 **Objectif :** apprentissage du code de la route : fiches, quiz par thème, bilan personnel,
-génération de questions par Mistral (worker Celery et Redis).
+génération de questions par Mistral (worker Celery et Redis) — *Mistral remplacé le 2026-12-12 par
+l'IA du lab (Modal, compte de chaque utilisateur), voir Lot 5.*
 **Tâches :**
 - [x] Fonctionnalités en service ; correctifs du chantier tests (corrections lisibles pendant un quiz, double réponse, entrées mal formées)
 - [x] Reprise du quiz à la première question sans réponse (`10374c6`)
@@ -43,13 +44,39 @@ génération de questions par Mistral (worker Celery et Redis).
 - [x] Polices en chemin relatif (`styles.scss:3-11`) ; `tokenBases()` ; PKCE ; `redirectUri` par `loginRedirectUri` (origine et préfixe de l'app) — chantier failles, I2
 - [x] Retirer `version: "3.9"`, obsolète, du compose
 - [x] Ports liés à `${LAB_BIND_ADDR:-127.0.0.1}` (chantier failles, I1)
-- [x] Coffre : `EncryptedTextField` chiffre sous `VAULT_ENCRYPTION_KEY`, relit l'ancienne clé dérivée de `SECRET_KEY` (`MultiFernet`) ; migration `0009_rechiffrer_coffre` ; valeur indéchiffrable = absente (chantier failles, F7/I3)
-- [ ] `README.md` : contenu, génération IA (clé, coût), tests
+- [x] Coffre : `EncryptedTextField` chiffre sous `VAULT_ENCRYPTION_KEY`, relit l'ancienne clé dérivée de `SECRET_KEY` (`MultiFernet`) ; migration `0009_rechiffrer_coffre` ; valeur indéchiffrable = absente (chantier failles, F7/I3) — *coffre supprimé le 2026-12-12 (modal-ia, Lot 5) : la clé Mistral, seul secret qu'il gardait, a été purgée (migrations 0011, 0012) ; `api/fields.py` reste pour les anciennes migrations*
+- [ ] `README.md` : contenu, IA du lab (Modal : chacun active l'IA de l'app pour son compte dans oauth-hub, et paie avec son crédit Modal), tests
 **Tests à passer avant de clore le lot :**
 - [x] WOFF2 en 200 derrière `/code-route/` ; `validate-app.sh code-route --quality-only` vert ; cloisonnement `ok` par le moteur — *2026-11-01 : WOFF2 vérifiés ; 2026-11-01 : cloisonnement `ok`, origine `moteur` (`<LAB_STATE_DIR>/tests/code-route.json`) ; 2026-11-08 : `--quality-only` code 0 (copie de ce dossier, outil `valq.sh` du chantier de nuit)*
-- [x] `api/tests/test_coffre.py` : ancienne clé relue puis rechiffrée, valeur en clair chiffrée, valeur corrompue absente et journalisée sans sa valeur, migration qui la laisse intacte
+- [x] `api/tests/test_coffre.py` (*retiré avec le coffre le 2026-12-12, modal-ia*) : ancienne clé relue puis rechiffrée, valeur en clair chiffrée, valeur corrompue absente et journalisée sans sa valeur, migration qui la laisse intacte
 **Vérifié le :** 2026-11-01 — non déployé. `bash chantiers/tests/essai.sh code-route` : 93 tests OK (86 + 7 du coffre) ; image candidate `code-route-frontend:candidat` construite (polices en `./media/…`, `S256` dans le bundle) ; `docker compose config` : `host_ip: 127.0.0.1` sur les deux ports. Restent : README, WOFF2 en service, chemin à portes.
 **Relecture du 2026-11-08 (nuit) :** « en cours » juste ; il ne reste que le `README.md` (absent du dépôt).
+
+## Lot 5 — IA par Modal (chantier modal-ia)   ·   statut : livré
+**Objectif :** plus aucune clé d'IA dans l'app : génération de questions et bilan passent par l'IA du lab
+(client commun `api/lab_ai.py`, Modal par oauth-hub), payée par le compte Modal de la personne concernée.
+**Tâches :**
+- [x] `lab_ai.chat` (`api/mistral_client.py`) ; génération payée par l'administrateur qui lance (`GenerationIA.owner_sub`), bilan par l'élève (`QuizSession.utilisateur_sub`), tâches Celery par `on_behalf_of`
+- [x] Coffre et clé Mistral purgés (`0011_purger_cle_mistral`, `0012_lab_ai`) ; route `/api/configuration-mistral/`, `seed_config_mistral`, paquet `mistralai` retirés
+- [x] Assistant fiches (recherche web Mistral) retiré : `POST /api/assistant-fiches/message/` rend 410 `ai_feature_removed`
+- [x] Erreurs uniformes `ai_<code>` (jamais 500) ; `backend/lab-ai.json` (`chat` → `qwen3-4b-instruct`) enregistré par `enregistrer_ia` au démarrage ; worker sur `sso-net`
+**Tests à passer avant de clore le lot :**
+- [x] Suite backend verte (`Ran 144 tests … OK`, dont 57 ciblés IA) ; `makemigrations --check` propre ; `ng build` OK
+**Vérifié le :** 2026-12-12 — PR #6 (`e6d61ca`), déployée le 2026-12-12. Non éprouvé : un appel Modal réel.
+
+## Lot 6 — IA lisible : état, phrase et lien justes (modal-ia v7)   ·   statut : en cours
+**Objectif :** l'utilisateur sait avant d'agir si l'IA est prête, et pourquoi elle ne l'est pas
+(en construction, en échec, à mettre à jour, crédit épuisé), avec un lien au texte juste.
+**Tâches :**
+- [x] `api/lab_ai.py`, `enregistrer_ia.py` et `frontend/src/app/shared/lab-ai/` recopiés du gabarit (I3 v7) ; test d'identité `api/tests/test_lab_ai_identite.py`
+- [x] `GET /api/ai-status/` ; toute erreur d'IA par `LabAIError.as_dict()` (`manage_label`, `state`) ; l'état est gardé par les tâches (`GenerationIA.erreur_etat`, `AnalyseIA.contenu.erreur_ia`) ; une analyse d'avant v7 est rendue avec la phrase et le lien d'aujourd'hui
+- [x] Bandeau `<app-ai-status-banner>` sur Génération IA, Mon bilan, Nouveau quiz, fin de quiz et Paramétrage ; `<app-ai-error>` pour les erreurs ; plus aucun libellé de lien écrit en dur
+- [x] `lab-ai.json` : `"title": "Code de la route"` ; délais `LAB_AI_WAIT_S` / `LAB_AI_TIMEOUT_S` à 55 + 55 (sous le `timeout` de gunicorn) ; `VAULT_ENCRYPTION_KEY` facultative
+- [ ] Déploiement (après celui d'oauth-hub, qui doit accepter `title`) et vérification en navigateur réel des bandeaux
+**Tests à passer avant de clore le lot :**
+- [x] Suite backend verte, avec 409 `building` et `budget` (`manage_label`, `state`) sur le lancement, `/api/ai-status/`, état gardé par les deux tâches ; `lab-ai.spec.ts` sous Node ; `ng build`
+- [ ] En navigateur : bandeau affiché quand l'IA n'est pas activée, absent quand elle est prête
+**Vérifié le :**
 
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant

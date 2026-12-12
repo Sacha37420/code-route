@@ -7,6 +7,8 @@
   } @else if (phase() === 'chargement') {
     <p class="hint">Chargement…</p>
   } @else if (phase() === 'termine') {
+    <!-- Terminer le quiz lance l'analyse par l'IA du lab (bilan) : son état, s'il y a lieu. -->
+    <app-ai-status-banner />
     <div class="card resultat-card">
       <h1>Quiz terminé</h1>
       <p class="score">{{ sessionFinale()?.score }} / {{ sessionFinale()?.nombre_questions }}</p>

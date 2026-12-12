@@ -4,6 +4,10 @@
     <p class="subtitle">Choisissez les thèmes, la difficulté et le nombre de questions.</p>
   </header>
 
+  <!-- À la fin du quiz, le bilan personnalisé est fait par l'IA du lab avec votre compte :
+       l'élève sait avant de jouer si elle est prête. -->
+  <app-ai-status-banner />
+
   <form class="card demarrer-form" (ngSubmit)="demarrer()">
     <div>
       <h3>Thèmes (aucun coché = tous)</h3>

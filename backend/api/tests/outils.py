@@ -67,6 +67,8 @@ KC_TOKEN = 'http://faux-keycloak:8080/realms/ssolab/protocol/openid-connect/toke
 MODAL = 'https://faux--code-route-chat.modal.run'
 URL_CLE = f'{HUB}/api/ai/{CLIENT_ID}/key'
 MANAGE_URL = f'/oauth-hub/ai?app={CLIENT_ID}'
+# Budget épuisé : lien vers « Mes clés » (consommation Modal), contrat modal-ia I3 v7.
+MANAGE_URL_BUDGET = '/oauth-hub/keys'
 CLE_MODAL = 'ws-SECRET-modal-0123'
 SECRET_SERVICE = 'secret-du-compte-de-service'
 # Tout ce qui ne doit jamais sortir dans une réponse de l'API ni en base.
@@ -105,8 +107,8 @@ def cle_ok():
                      'key_secret': CLE_MODAL, 'endpoints': {'chat': MODAL}})
 
 
-def hub_409(code='not_ready'):
-    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': None,
+def hub_409(code='not_ready', state=None):
+    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': state,
                      'manage_url': '/oauth-hub/ai'})
 
 

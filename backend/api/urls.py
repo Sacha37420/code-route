@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
+from . import lab_ai
 from .views import (
     MeView, ThemeViewSet, FicheCoursViewSet, SiteExterneViewSet,
     IllustrationsDisponiblesView, QuestionViewSet,
@@ -19,6 +20,8 @@ router.register('questions', QuestionViewSet, basename='question')
 
 urlpatterns = [
     path('me/', MeView.as_view()),
+    # État de l'IA du lab pour l'utilisateur connecté (contrat modal-ia I3 v7).
+    path('ai-status/', lab_ai.status_view),
     path('illustrations-disponibles/', IllustrationsDisponiblesView.as_view()),
 
     path('quiz/demarrer/', QuizDemarrerView.as_view()),

@@ -419,7 +419,7 @@ class GenerationIALancerView(APIView):
         try:
             etat = lab_ai.status(user_token=request.auth)
             if not etat['ready']:
-                raise lab_ai.LabAIError(etat['code'])
+                raise lab_ai.LabAIError(etat['code'], etat.get('state'))
         except lab_ai.LabAIError as exc:
             return ai_error_response(exc)
 

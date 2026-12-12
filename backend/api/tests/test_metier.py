@@ -567,8 +567,10 @@ class AnalyseDesResultatsTests(CasRoute):
                 'Signalisation': {'total': 3, 'correctes': 1, 'taux_reussite': 33},
                 'Priorités': {'total': 1, 'correctes': 0, 'taux_reussite': 0},
             },
-            'erreur_ia': {'code': 'ai_not_ready', 'detail': "L'IA de cette application n'est pas activée pour ce compte.",
-                          'manage_url': '/oauth-hub/ai?app=code-route'},
+            'erreur_ia': {'code': 'ai_not_ready',
+                          'detail': "L'IA de cette application n'est pas activée pour votre compte.",
+                          'manage_url': '/oauth-hub/ai?app=code-route',
+                          'manage_label': "Activer l'IA de cette application"},
         })
         self.assertIn("activez l'IA de cette application", analyse.resume_texte)
         self.assertEqual(reseau.vers('modal'), [])
@@ -631,6 +633,60 @@ class AnalyseDesResultatsTests(CasRoute):
                 self.assertNotIn('diagnostic', analyse.contenu)
                 self.assertEqual(analyse.contenu['erreur_ia']['code'], code)
                 self.assertNotIn('manage_url', analyse.contenu['erreur_ia'])
+
+    def test_ia_en_construction_l_eleve_voit_l_etat_et_le_bon_lien(self):
+        """I3 v7 : l'état de l'activation (`building`, `error`) est gardé avec l'analyse, et
+        « Mon bilan » rend la phrase et le texte du lien qui lui correspondent."""
+        sid = self._jouer(self.alice, set())
+        for state, label in (('building', 'Suivre la construction'),
+                             ('error', "Voir l'erreur et relancer")):
+            with self.subTest(state=state):
+                AnalyseIA.objects.all().delete()
+                self.reseau_ia(hub=[hub_409('not_ready', state=state)])
+                tasks.analyser_resultats('alice@ssolab.local', sid)
+                erreur = AnalyseIA.objects.get().contenu['erreur_ia']
+                self.assertEqual((erreur['code'], erreur['state'], erreur['manage_label']),
+                                 ('ai_not_ready', state, label))
+                self.assertEqual(erreur['manage_url'], '/oauth-hub/ai?app=code-route')
+                rendu = self.alice.get('/api/mon-bilan/').json()['contenu']['erreur_ia']
+                self.assertEqual(rendu, erreur)
+
+    def test_budget_l_eleve_est_envoye_vers_sa_consommation(self):
+        sid = self._jouer(self.alice, set())
+        self.reseau_ia(hub=[hub_409('budget_reached')])
+        tasks.analyser_resultats('alice@ssolab.local', sid)
+        erreur = self.alice.get('/api/mon-bilan/').json()['contenu']['erreur_ia']
+        self.assertEqual(erreur, {'code': 'ai_budget',
+                                  'detail': "Crédit Modal du mois presque épuisé : l'IA reprend le mois prochain.",
+                                  'manage_url': '/oauth-hub/keys',
+                                  'manage_label': 'Voir ma consommation Modal'})
+
+    def test_analyse_enregistree_avant_v7_rendue_comme_une_neuve(self):
+        """Une analyse v6 (sans `manage_label`, budget vers « Mes IA ») est rendue avec la
+        phrase, le lien et le texte du lien d'aujourd'hui ; un code inconnu ne casse rien."""
+        cas = [
+            ({'code': 'ai_not_ready', 'detail': 'ancienne phrase', 'manage_url': '/oauth-hub/ai?app=code-route'},
+             {'code': 'ai_not_ready',
+              'detail': "L'IA de cette application n'est pas activée pour votre compte.",
+              'manage_url': '/oauth-hub/ai?app=code-route',
+              'manage_label': "Activer l'IA de cette application"}),
+            ({'code': 'ai_budget', 'detail': 'x', 'manage_url': '/oauth-hub/ai?app=code-route'},
+             {'code': 'ai_budget',
+              'detail': "Crédit Modal du mois presque épuisé : l'IA reprend le mois prochain.",
+              'manage_url': '/oauth-hub/keys', 'manage_label': 'Voir ma consommation Modal'}),
+            ({'code': 'ai_warming', 'detail': 'x'},
+             {'code': 'ai_warming', 'detail': 'Le modèle démarre, réessayez dans une minute.'}),
+            ({'code': 'ai_inconnu', 'detail': 'x'}, None),
+            ({'code': 42}, None),
+        ]
+        for stocke, attendu in cas:
+            with self.subTest(stocke=stocke):
+                AnalyseIA.objects.all().delete()
+                AnalyseIA.objects.create(utilisateur_email='alice@ssolab.local', resume_texte='r',
+                                         contenu={'stats_par_theme': {}, 'erreur_ia': stocke})
+                r = self.alice.get('/api/mon-bilan/')
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.json()['contenu']['erreur_ia'], attendu)
 
     def test_questions_ratees_bornees_aux_plus_recentes(self):
         self.questions = [creer_question(self.signal, f'N{i:02d}') for i in range(20)]
@@ -756,7 +812,7 @@ class GenerationDeQuestionsTests(CasRoute):
     def test_echec_de_l_ia_enregistre_son_code(self):
         cas = [
             ({'hub': [hub_409('not_ready')]}, 'ai_not_ready', '/oauth-hub/ai?app=code-route'),
-            ({'hub': [hub_409('budget_reached')]}, 'ai_budget', '/oauth-hub/ai?app=code-route'),
+            ({'hub': [hub_409('budget_reached')]}, 'ai_budget', '/oauth-hub/keys'),
             ({'hub': [Rep(403, {'code': 'forbidden'})]}, 'ai_not_allowed', None),
             ({'modal': [Rep(503)]}, 'ai_warming', None),
             ({'modal': [requests.Timeout('https://faux--code-route-chat.modal.run lent')]}, 'ai_timeout', None),
@@ -777,6 +833,34 @@ class GenerationDeQuestionsTests(CasRoute):
                 self.assertEqual((suivi['erreur_code'], suivi['manage_url']), (code, manage_url))
                 self.assertNotIn('modal.run', suivi['erreur_message'])
         self.assertEqual(Question.objects.filter(origine='ia').count(), 0)
+
+    def test_echec_pendant_la_construction_garde_l_etat(self):
+        """I3 v7 : l'état de l'activation est gardé (`erreur_etat`) et le suivi rend le corps
+        `ai_*` complet (`erreur_ia`) : phrase et texte du lien de cet état."""
+        for state, label in (('building', 'Suivre la construction'), ('outdated', "Mettre à jour l'IA"),
+                             ('ready', "Activer l'IA de cette application")):   # hors liste ⇒ sans état
+            with self.subTest(state=state):
+                self.reseau_ia(hub=[hub_409('not_ready', state=state)])
+                g = self._generation()
+                tasks.generer_questions(g.id)
+                g.refresh_from_db()
+                attendu = '' if state == 'ready' else state
+                self.assertEqual((g.statut, g.erreur_code, g.erreur_etat), ('erreur', 'ai_not_ready', attendu))
+                suivi = self.admin.get(f'/api/generation-ia/{g.id}/statut/').json()
+                self.assertEqual(suivi['erreur_ia']['manage_label'], label)
+                self.assertEqual(suivi['erreur_ia'].get('state'), attendu or None)
+                self.assertEqual(suivi['erreur_message'], suivi['erreur_ia']['detail'])
+                self.assertEqual(suivi['manage_url'], '/oauth-hub/ai?app=code-route')
+                liste = self.admin.get('/api/generation-ia/').json()
+                ligne = next(x for x in (liste['results'] if isinstance(liste, dict) else liste) if x['id'] == g.id)
+                self.assertEqual(ligne['erreur_ia'], suivi['erreur_ia'])
+
+    def test_generation_reussie_sans_erreur_ia(self):
+        self._ia_repond(self.PRODUCTION)
+        g = self._generation()
+        tasks.generer_questions(g.id)
+        suivi = self.admin.get(f'/api/generation-ia/{g.id}/statut/').json()
+        self.assertEqual((suivi['statut'], suivi['erreur_ia'], suivi['manage_url']), ('terminee', None, None))
 
     def test_generation_sans_lanceur_connu_aucun_appel(self):
         """Lancée avant le déploiement (pas de `owner_sub`) : personne à faire payer."""

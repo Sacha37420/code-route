@@ -3,6 +3,8 @@
     <h1>Mon bilan</h1>
   </header>
 
+  <app-ai-status-banner />
+
   @if (loading()) {
     <p class="hint">Chargement…</p>
   } @else if (erreur()) {
@@ -15,8 +17,10 @@
   } @else if (analyse(); as a) {
     <div class="card resume-card">
       <p class="resume">{{ a.resume_texte }}</p>
-      @if (lienActivation(); as url) {
-        <p class="activer-ia"><a class="btn-secondary" [href]="url">Activer l'IA de cette application</a></p>
+      @if (a.contenu.erreur_ia; as e) {
+        <!-- Pourquoi l'analyse de ce bilan n'a pas été faite (état au moment du quiz) ; le
+             bandeau du haut dit l'état d'aujourd'hui. -->
+        <app-ai-error [error]="e" />
       }
       <p class="date-analyse">Dernière mise à jour : {{ a.date | date:'dd/MM/yyyy HH:mm' }}</p>
     </div>

@@ -18,7 +18,7 @@ from django.test import TransactionTestCase
 from api import lab_ai
 from api.models import GenerationIA
 
-from .outils import MANAGE_URL, SECRETS, URL_CLE, CasRoute, Rep, cle_ok, creer_question, creer_theme, hub_409, jeton
+from .outils import MANAGE_URL, MANAGE_URL_BUDGET, SECRETS, URL_CLE, CasRoute, Rep, cle_ok, creer_question, creer_theme, hub_409, jeton
 
 LANCER = '/api/generation-ia/lancer/'
 
@@ -48,15 +48,33 @@ class LancementGenerationTests(CasRoute):
         r = self._lancer()
         self.assertEqual(r.status_code, 409, r.content)
         self.assertEqual(r.json(), {'code': 'ai_not_ready', 'detail': lab_ai._ERRORS['not_ready'][1],
-                                    'manage_url': MANAGE_URL})
+                                    'manage_url': MANAGE_URL,
+                                    'manage_label': "Activer l'IA de cette application"})
         self.assertEqual(reseau.vers('modal'), [])
+        self.assertRienLance()
+
+    def test_ia_en_construction_409_avec_etat_et_texte_du_lien(self):
+        """I3 v7 : le `state` du 409 d'oauth-hub choisit la phrase et le texte du lien."""
+        for state, label in (('building', 'Suivre la construction'), ('error', "Voir l'erreur et relancer"),
+                             ('stopping', 'Voir « Mes IA »'), ('outdated', "Mettre à jour l'IA")):
+            with self.subTest(state=state):
+                self.reseau_ia(hub=[hub_409('not_ready', state=state)])
+                r = self._lancer()
+                self.assertEqual(r.status_code, 409, r.content)
+                corps = r.json()
+                self.assertEqual((corps['code'], corps['state'], corps['manage_label'], corps['manage_url']),
+                                 ('ai_not_ready', state, label, MANAGE_URL))
+                self.assertEqual(corps, lab_ai.LabAIError('not_ready', state).as_dict())
         self.assertRienLance()
 
     def test_budget_atteint_409_avec_lien(self):
         self.reseau_ia(hub=[hub_409('budget_reached')])
         r = self._lancer()
         self.assertEqual(r.status_code, 409)
-        self.assertEqual((r.json()['code'], r.json()['manage_url']), ('ai_budget', MANAGE_URL))
+        self.assertEqual(r.json(), {'code': 'ai_budget', 'detail': lab_ai._ERRORS['budget'][1],
+                                    'manage_url': MANAGE_URL_BUDGET,
+                                    'manage_label': 'Voir ma consommation Modal'})
+        self.assertNotIn('state', r.json())
         self.assertRienLance()
 
     def test_app_non_autorisee_403_sans_lien(self):
@@ -102,6 +120,51 @@ class LancementGenerationTests(CasRoute):
         self.assertEqual((g.owner_sub, g.statut), ('sub-admin', 'en_cours'))
         self.tache_generation.delay.assert_called_once_with(g.id)
         self.assertSansSecret(r)
+
+
+class EtatDeLIATests(CasRoute):
+    """`GET /api/ai-status/` (I3 v7) : état de l'IA pour l'utilisateur connecté, payé par son
+    jeton, sans appeler le modèle ; refusé sans jeton ; jamais en cache."""
+
+    URL = '/api/ai-status/'
+
+    def test_prete(self):
+        reseau = self.reseau_ia(hub=[cle_ok()])
+        r = self.alice.get(self.URL)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json(), {'ready': True, 'code': None, 'state': None})
+        self.assertEqual(r['Cache-Control'], 'no-store')
+        self.assertEqual(reseau.vers('modal'), [])
+        self.assertEqual(reseau.vers('keycloak'), [])
+        for secret in SECRETS:
+            self.assertNotIn(secret, r.content.decode())
+
+    def test_en_construction(self):
+        self.reseau_ia(hub=[hub_409('not_ready', state='building')])
+        r = self.alice.get(self.URL)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'ready': False, 'code': 'not_ready', 'state': 'building',
+                                    'detail': lab_ai.LabAIError('not_ready', 'building').detail,
+                                    'manage_url': MANAGE_URL, 'manage_label': 'Suivre la construction'})
+
+    def test_budget(self):
+        self.reseau_ia(hub=[hub_409('budget_reached')])
+        r = self.alice.get(self.URL)
+        self.assertEqual((r.status_code, r.json()['code'], r.json()['manage_url'], r.json()['manage_label']),
+                         (200, 'budget', MANAGE_URL_BUDGET, 'Voir ma consommation Modal'))
+
+    def test_hub_injoignable_502_ai(self):
+        self.reseau_ia(hub=[requests.ConnectionError(f'{URL_CLE} refusé')])
+        r = self.alice.get(self.URL)
+        self.assertEqual((r.status_code, r.json()['code']), (502, 'ai_unavailable'))
+        self.assertEqual(r['Cache-Control'], 'no-store')
+        self.assertNotIn(URL_CLE, r.content.decode())
+
+    def test_sans_jeton_refuse_sans_appel(self):
+        from rest_framework.test import APIClient
+        r = APIClient().get(self.URL)
+        self.assertIn(r.status_code, (401, 403))
+        self.assertEqual(self.reseau.appels, [])
 
 
 class AssistantFichesRetireTests(CasRoute):
