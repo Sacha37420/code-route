@@ -94,10 +94,8 @@ def analyser_resultats(utilisateur_email: str, session_id: int | None = None) ->
         contenu['diagnostic'] = diagnostic
         resume_texte = diagnostic.get('resume', '') if isinstance(diagnostic.get('resume'), str) else ''
     except lab_ai.LabAIError as exc:
-        erreur = {'code': f'ai_{exc.code}', 'detail': exc.detail}
-        if exc.manage_url:
-            erreur['manage_url'] = exc.manage_url
-        contenu['erreur_ia'] = erreur
+        # Corps complet (phrase, lien, texte du lien, état) : 'Mon bilan' l'affiche tel quel.
+        contenu['erreur_ia'] = exc.as_dict()
         if exc.code in ('not_ready', 'budget'):
             resume_texte = (
                 "Voici vos statistiques de progression — activez l'IA de cette application "
@@ -181,8 +179,10 @@ def generer_questions(generation_id: int) -> None:
     except lab_ai.LabAIError as exc:
         generation.statut = 'erreur'
         generation.erreur_code = f'ai_{exc.code}'
+        generation.erreur_etat = exc.state or ''
         generation.erreur_message = exc.detail
-        generation.save(update_fields=['statut', 'erreur_code', 'erreur_message', 'prompt_utilise'])
+        generation.save(update_fields=['statut', 'erreur_code', 'erreur_etat', 'erreur_message',
+                                       'prompt_utilise'])
         return
 
     # Le schéma n'est contrôlé qu'au premier niveau : une réponse valide mais

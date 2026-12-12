@@ -3,11 +3,12 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { Theme } from '../../core/models';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
 
 @Component({
   selector: 'app-quiz-demarrer',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, AiStatusBannerComponent],
   templateUrl: './quiz-demarrer.component.html',
   styleUrl: './quiz-demarrer.component.scss',
 })

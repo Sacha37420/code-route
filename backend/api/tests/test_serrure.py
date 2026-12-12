@@ -118,7 +118,7 @@ class InventaireTests(CasRoute):
             '/api/quiz/demarrer/', '/api/quiz/historique/', '/api/quiz/1/', '/api/quiz/1/repondre/',
             '/api/quiz/1/terminer/', '/api/mon-bilan/',
             '/api/generation-ia/', '/api/generation-ia/lancer/', '/api/generation-ia/1/statut/',
-            '/api/assistant-fiches/message/',
+            '/api/assistant-fiches/message/', '/api/ai-status/',
         ]
         anonyme, etranger = APIClient(), client('admin', azp='admin-cli')
         for route in routes:
@@ -128,9 +128,10 @@ class InventaireTests(CasRoute):
                     self.assertEqual(getattr(etranger, methode)(route, {}, format='json').status_code, 403)
         self.tache_generation.delay.assert_not_called()
         # Garde-fou : une route ajoutée dans api/urls.py doit passer par cette liste.
-        # 13 : `configuration-mistral/` retirée avec la clé (chantier « modal-ia »).
+        # 13 : `configuration-mistral/` retirée avec la clé (chantier « modal-ia ») ;
+        # 14 : `ai-status/` ajoutée (modal-ia v7).
         from api import urls
-        self.assertEqual(len(urls.urlpatterns), 13)
+        self.assertEqual(len(urls.urlpatterns), 14)
         self.assertEqual(len(urls.router.registry), 4)
 
     def test_documentation_d_api_absente_hors_debug(self):

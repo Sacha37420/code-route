@@ -1,13 +1,15 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { ApiService, aiManageUrl } from '../../core/api.service';
+import { ApiService } from '../../core/api.service';
 import { AnalyseIA, Theme } from '../../core/models';
+import { AiErrorComponent } from '../../shared/lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
 
 @Component({
   selector: 'app-bilan',
   standalone: true,
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, AiStatusBannerComponent, AiErrorComponent],
   templateUrl: './bilan.component.html',
   styleUrl: './bilan.component.scss',
 })
@@ -38,12 +40,6 @@ export class BilanComponent implements OnInit {
   themesEntries(): [string, { total: number; correctes: number; taux_reussite: number }][] {
     const stats = this.analyse()?.contenu.stats_par_theme ?? {};
     return Object.entries(stats).sort((a, b) => a[1].taux_reussite - b[1].taux_reussite);
-  }
-
-  /** Lien « Activer l'IA de cette application » quand l'analyse n'a pas pu être
-   *  faite faute d'IA activée (ou de crédit) pour ce compte. */
-  lienActivation(): string | null {
-    return aiManageUrl(this.analyse()?.contenu.erreur_ia);
   }
 
   themeIdParNom(nom: string): number | undefined {

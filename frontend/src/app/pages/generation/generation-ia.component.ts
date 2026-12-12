@@ -1,15 +1,18 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiService, aiManageUrl } from '../../core/api.service';
-import { Difficulte, GenerationIA, GenerationIADetail, QuestionAdmin, Theme } from '../../core/models';
+import { ApiService } from '../../core/api.service';
+import { Difficulte, GenerationIADetail, QuestionAdmin, GenerationIA, Theme } from '../../core/models';
+import { AiErrorComponent } from '../../shared/lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
+import { readAiError } from '../../shared/lab-ai/lab-ai';
 
 const POLL_INTERVAL_MS = 3000;
 
 @Component({
   selector: 'app-generation-ia',
   standalone: true,
-  imports: [FormsModule, DatePipe],
+  imports: [FormsModule, DatePipe, AiStatusBannerComponent, AiErrorComponent],
   templateUrl: './generation-ia.component.html',
   styleUrl: './generation-ia.component.scss',
 })
@@ -25,10 +28,10 @@ export class GenerationIaComponent implements OnInit, OnDestroy {
   difficulte: Difficulte = 'facile';
   nombreDemande = 5;
 
-  /** Refus de l'IA du lab au lancement (pas activée, crédit épuisé…) : `detail`
-   *  affiché tel quel, et le lien « Activer l'IA » s'il est fourni. */
+  /** Refus au lancement. Corps `ai_*` (IA pas prête, crédit épuisé…) : rendu par
+   *  `<app-ai-error>` (phrase et lien du backend) ; autre erreur : message de l'écran. */
+  erreurIA = signal<unknown>(null);
   erreurLancement = signal<string | null>(null);
-  lienActivation = signal<string | null>(null);
 
   ouverte = signal<GenerationIADetail | undefined>(undefined);
 
@@ -65,7 +68,7 @@ export class GenerationIaComponent implements OnInit, OnDestroy {
     if (!this.themeId) return;
     this.lancement.set(true);
     this.erreurLancement.set(null);
-    this.lienActivation.set(null);
+    this.erreurIA.set(null);
     this.api.lancerGenerationIA(this.themeId, this.difficulte, this.nombreDemande).subscribe({
       next: () => {
         this.lancement.set(false);
@@ -73,21 +76,20 @@ export class GenerationIaComponent implements OnInit, OnDestroy {
       },
       error: err => {
         this.lancement.set(false);
+        if (readAiError(err)) {
+          this.erreurIA.set(err);
+          return;
+        }
         const corps = err?.error;
         this.erreurLancement.set(
           typeof corps?.detail === 'string' ? corps.detail : "La génération n'a pas pu être lancée.",
         );
-        this.lienActivation.set(aiManageUrl(corps));
       },
     });
   }
 
   voir(id: number): void {
     this.api.getStatutGenerationIA(id).subscribe(detail => this.ouverte.set(detail));
-  }
-
-  lienGeneration(g: GenerationIA): string | null {
-    return aiManageUrl({ manage_url: g.manage_url ?? undefined });
   }
 
   fermer(): void {

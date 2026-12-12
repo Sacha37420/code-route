@@ -62,6 +62,10 @@ class GenerationIA(models.Model):
     # `ai_<code>` de l'IA du lab quand la génération a échoué à cause d'elle
     # (`ai_not_ready`, `ai_budget`…), vide sinon.
     erreur_code = models.CharField(max_length=40, blank=True, default='')
+    # État de l'activation quand l'IA n'était pas prête (`building`, `error`, `stopping`,
+    # `outdated` — `LabAIError.state`, contrat modal-ia I3 v7), vide sinon : il choisit
+    # la phrase et le lien rendus à l'interface (`erreur_ia`).
+    erreur_etat = models.CharField(max_length=20, blank=True, default='')
 
     class Meta:
         db_table = 'generations_ia'

@@ -237,13 +237,36 @@ class AnalyseIASerializer(serializers.ModelSerializer):
         model = AnalyseIA
         fields = ['id', 'date', 'contenu', 'resume_texte']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        contenu = data.get('contenu')
+        erreur = contenu.get('erreur_ia') if isinstance(contenu, dict) else None
+        if isinstance(erreur, dict):
+            # Phrase, lien et texte du lien toujours rendus par le client commun (I3 v7),
+            # d'après le code et l'état enregistrés : une analyse enregistrée avant la v7
+            # (sans `manage_label`, budget vers « Mes IA ») s'affiche comme une neuve.
+            code = erreur.get('code')
+            try:
+                if not (isinstance(code, str) and code.startswith('ai_')):
+                    raise KeyError(code)
+                state = erreur.get('state')
+                refait = lab_ai.LabAIError(code.removeprefix('ai_'),
+                                           state if isinstance(state, str) else None).as_dict()
+            except KeyError:
+                refait = None
+            data['contenu'] = {**contenu, 'erreur_ia': refait}
+        return data
+
 
 # ── Génération IA de questions (Lot 4) ──────────────────────────────────────
 
 class GenerationIASerializer(serializers.ModelSerializer):
     theme_nom = serializers.CharField(source='theme.nom', read_only=True)
-    # Lien « Activer l'IA de cette application » quand l'IA du lab a refusé
-    # (`ai_not_ready`, `ai_budget`) ; `null` sinon.
+    # Corps `ai_*` de l'échec (`LabAIError(code, état).as_dict()` : phrase, lien, texte du
+    # lien, état — contrat modal-ia I3 v7), reconstruit depuis `erreur_code`/`erreur_etat` ;
+    # `null` si la génération n'a pas échoué à cause de l'IA. `manage_url` reste pour les
+    # anciens clients.
+    erreur_ia = serializers.SerializerMethodField()
     manage_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -251,16 +274,22 @@ class GenerationIASerializer(serializers.ModelSerializer):
         fields = [
             'id', 'theme', 'theme_nom', 'difficulte', 'date', 'modele',
             'nombre_demande', 'nombre_genere', 'statut', 'erreur_message', 'erreur_code',
-            'manage_url', 'deepsearch',
+            'erreur_ia', 'manage_url', 'deepsearch',
         ]
         read_only_fields = ['date', 'modele', 'nombre_genere', 'statut', 'erreur_message',
                             'erreur_code', 'deepsearch']
 
+    def get_erreur_ia(self, obj) -> dict | None:
+        code = obj.erreur_code or ''
+        if not code.startswith('ai_') or len(code) == 3:
+            return None
+        try:
+            return lab_ai.LabAIError(code.removeprefix('ai_'), obj.erreur_etat or None).as_dict()
+        except KeyError:   # code inconnu du client commun (donnée ancienne ou corrompue)
+            return None
+
     def get_manage_url(self, obj) -> str | None:
-        code = (obj.erreur_code or '').removeprefix('ai_')
-        if code in ('not_ready', 'budget'):
-            return lab_ai.LabAIError(code).manage_url
-        return None
+        return (self.get_erreur_ia(obj) or {}).get('manage_url')
 
 
 class GenerationIADetailSerializer(GenerationIASerializer):

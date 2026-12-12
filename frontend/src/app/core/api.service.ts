@@ -4,16 +4,9 @@ import { Observable } from 'rxjs';
 import {
   Me, Theme, FicheCours, IllustrationDisponible, SiteExterne,
   QuestionAdmin, QuizSession, QuizSessionDetail, DemarrerQuizResponse, RepondreQuizResponse,
-  AiErrorBody, AnalyseIA, GenerationIA, GenerationIADetail, Difficulte,
+  AnalyseIA, GenerationIA, GenerationIADetail, Difficulte,
 } from './models';
 import { apiUrl } from './env';
-
-/** Lien « Activer l'IA de cette application » d'une erreur de l'IA du lab :
- *  seulement un chemin d'oauth-hub sur la même origine, jamais une URL quelconque. */
-export function aiManageUrl(body: AiErrorBody | null | undefined): string | null {
-  const url = body?.manage_url;
-  return typeof url === 'string' && url.startsWith('/oauth-hub/') ? url : null;
-}
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {

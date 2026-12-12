@@ -8,6 +8,8 @@
     </p>
   </header>
 
+  <app-ai-status-banner />
+
   <form class="card lancer-form" (ngSubmit)="lancer()">
     <label>Thème
       <select class="input" [(ngModel)]="themeId" name="theme" required>
@@ -30,12 +32,10 @@
     </button>
   </form>
 
+  <app-ai-error [error]="erreurIA()" />
   @if (erreurLancement(); as message) {
     <div class="card erreur-ia" role="alert">
       <p class="erreur">{{ message }}</p>
-      @if (lienActivation(); as url) {
-        <a class="btn-secondary" [href]="url">Activer l'IA de cette application</a>
-      }
     </div>
   }
 
@@ -49,9 +49,10 @@
       @if (g.statut === 'en_cours') {
         <p class="hint">Génération en cours… (actualisation automatique)</p>
       } @else if (g.statut === 'erreur') {
-        <p class="erreur">{{ g.erreur_message }}</p>
-        @if (lienGeneration(g); as url) {
-          <a class="btn-secondary" [href]="url">Activer l'IA de cette application</a>
+        @if (g.erreur_ia) {
+          <app-ai-error [error]="g.erreur_ia" />
+        } @else {
+          <p class="erreur">{{ g.erreur_message }}</p>
         }
       } @else {
         <p class="hint">{{ g.nombre_genere }} question(s) générée(s) sur {{ g.nombre_demande }} demandée(s).</p>

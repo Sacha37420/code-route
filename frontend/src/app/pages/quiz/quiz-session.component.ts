@@ -4,13 +4,14 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { ProtectedImageComponent } from '../../core/protected-image.component';
 import { QuestionQuiz, QuestionReview, QuizSession } from '../../core/models';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
 
 type Phase = 'chargement' | 'repondre' | 'correction' | 'termine' | 'erreur';
 
 @Component({
   selector: 'app-quiz-session',
   standalone: true,
-  imports: [RouterLink, ProtectedImageComponent],
+  imports: [RouterLink, ProtectedImageComponent, AiStatusBannerComponent],
   templateUrl: './quiz-session.component.html',
   styleUrl: './quiz-session.component.scss',
 })

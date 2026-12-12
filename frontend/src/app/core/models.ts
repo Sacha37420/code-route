@@ -136,13 +136,15 @@ export interface RepondreQuizResponse {
 
 // ── IA du lab (chantier « modal-ia ») ───────────────────────────────────────
 
-/** Erreur uniforme de l'IA du lab : `{code: "ai_<code>", detail, manage_url?}`.
- *  `manage_url` (`/oauth-hub/ai?app=code-route`) : lien « Activer l'IA de cette
- *  application », présent quand l'IA n'est pas activée ou le crédit épuisé. */
+/** Erreur uniforme de l'IA du lab (`LabAIError.as_dict()`, contrat modal-ia I3 v7) :
+ *  `{code: "ai_<code>", detail, manage_url?, manage_label?, state?}`. Affichée par
+ *  `<app-ai-error>` (`shared/lab-ai/`), qui rend le lien avec le texte `manage_label`. */
 export interface AiErrorBody {
   code?: string;
   detail?: string;
   manage_url?: string;
+  manage_label?: string;
+  state?: string;
 }
 
 // ── Bilan (Lot 3) ───────────────────────────────────────────────────────────
@@ -201,6 +203,9 @@ export interface GenerationIA {
   erreur_message: string;
   /** `ai_<code>` quand l'IA du lab a fait échouer la génération, vide sinon. */
   erreur_code: string;
+  /** Corps `ai_*` complet de l'échec (phrase, lien, texte du lien, état), `null` sinon. */
+  erreur_ia: AiErrorBody | null;
+  /** Ancien champ, gardé par l'API ; l'interface lit `erreur_ia`. */
   manage_url: string | null;
   /** Historique : recherche web de l'ancien fournisseur, retirée. */
   deepsearch: boolean;
