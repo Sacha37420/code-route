@@ -1,16 +1,14 @@
 """Qui lit, modifie, lance quoi : administrateurs (ADMIN_EMAILS) et usagers,
-propriété des sessions de quiz, corrections et clé Mistral jamais exposées."""
-from io import StringIO
+propriété des sessions de quiz, corrections jamais exposées ; plus aucune clé
+d'IA dans l'app (chantier « modal-ia »)."""
 from unittest import mock
 
-from django.core.management import call_command
-from django.db import connection
 from django.test import override_settings
 
 from api.models import (
-    AnalyseIA, ConfigurationMistral, FicheCours, GenerationIA, Question, QuizSession, SiteExterne, Theme,
+    AnalyseIA, FicheCours, GenerationIA, Question, QuizSession, SiteExterne, Theme,
 )
-from .outils import ADMIN, CLE_MISTRAL, CasRoute, client, creer_question, creer_theme
+from .outils import ADMIN, SECRETS, CasRoute, client, creer_question, creer_theme, hub_409
 
 
 class AdminOuUsagerTests(CasRoute):
@@ -71,8 +69,6 @@ class AdminOuUsagerTests(CasRoute):
 
     def test_pages_d_administration_fermees_aux_usagers(self):
         essais = [
-            ('get', '/api/configuration-mistral/', None),
-            ('patch', '/api/configuration-mistral/', {'actif': True, 'api_key': 'cle-pirate'}),
             ('get', '/api/generation-ia/', None),
             ('post', '/api/generation-ia/lancer/', {'theme_id': self.theme.id, 'difficulte': 'facile'}),
             ('get', f'/api/generation-ia/{self.generation.id}/statut/', None),
@@ -82,13 +78,11 @@ class AdminOuUsagerTests(CasRoute):
         for methode, route, corps in essais:
             with self.subTest(route=route):
                 self.assertEqual(getattr(self.alice, methode)(route, corps, format='json').status_code, 403)
-        # Aucun effet : pas de tâche, pas d'appel à l'IA ni à storage, clé inchangée.
+        # Aucun effet : pas de tâche, pas d'appel à l'IA ni à storage.
         self.tache_generation.delay.assert_not_called()
-        self.Mistral.assert_not_called()
+        self.assertEqual(self.reseau.appels, [])
         self.http_get.assert_not_called()
         self.assertEqual(GenerationIA.objects.count(), 1)
-        cfg = ConfigurationMistral.get()
-        self.assertEqual((cfg.actif, cfg.api_key), (False, ''))
 
     @override_settings(ADMIN_EMAILS=set())
     def test_sans_liste_d_administrateurs_personne_n_administre(self):
@@ -201,74 +195,37 @@ class SessionsDeQuizTests(CasRoute):
         self.assertEqual(Question.objects.get(pk=self.q1.id).illustration_path, 'questions/abc-panneau.png')
 
 
-class CleMistralTests(CasRoute):
-    """La clé Mistral du lab : écrite par un administrateur, jamais relue."""
+class PlusDeCleTests(CasRoute):
+    """La page de saisie de la clé Mistral a disparu avec la clé (chantier « modal-ia ») :
+    seule route retirée, documentée dans la PR."""
 
-    URL = '/api/configuration-mistral/'
+    def test_route_de_la_cle_retiree(self):
+        for methode, corps in (('get', None), ('patch', {'api_key': 'cle-pirate', 'actif': True})):
+            with self.subTest(methode):
+                r = getattr(self.admin, methode)('/api/configuration-mistral/', corps, format='json')
+                self.assertEqual(r.status_code, 404)
 
-    def test_la_cle_n_est_jamais_rendue(self):
-        r = self.admin.patch(self.URL, {'api_key': CLE_MISTRAL, 'actif': True, 'modele': 'm'}, format='json')
-        self.assertEqual(r.status_code, 200)
-        self.assertNotIn('api_key', r.json())
-        self.assertNotIn(CLE_MISTRAL, r.content.decode())
-        r = self.admin.get(self.URL)
-        self.assertEqual({k: r.json()[k] for k in ('actif', 'has_key', 'modele')},
-                         {'actif': True, 'has_key': True, 'modele': 'm'})
-        self.assertNotIn('api_key', r.json())
-        self.assertNotIn(CLE_MISTRAL, r.content.decode())
-
-    def test_la_cle_est_chiffree_en_base(self):
-        self.admin.patch(self.URL, {'api_key': CLE_MISTRAL}, format='json')
-        with connection.cursor() as cur:
-            cur.execute('SELECT api_key FROM configuration_mistral')
-            (brut,), = cur.fetchall()
-        self.assertTrue(brut)
-        self.assertNotIn('SECRET', brut)
-        self.assertEqual(ConfigurationMistral.get().api_key, CLE_MISTRAL)
-
-    def test_un_champ_vide_n_efface_pas_la_cle(self):
-        self.admin.patch(self.URL, {'api_key': CLE_MISTRAL, 'actif': True}, format='json')
-        for corps in ({'api_key': '', 'modele': 'autre'}, {'actif': False}):
-            self.assertEqual(self.admin.patch(self.URL, corps, format='json').status_code, 200)
-        cfg = ConfigurationMistral.get()
-        self.assertEqual((cfg.api_key, cfg.modele, cfg.actif), (CLE_MISTRAL, 'autre', False))
-        self.assertEqual(ConfigurationMistral.objects.count(), 1)
-
-    def test_aucune_reponse_ne_contient_la_cle(self):
-        """Balayage : lectures d'admin et d'usager, génération et assistant en panne."""
-        self.activer_mistral()
+    def test_aucune_reponse_ne_contient_un_secret(self):
+        """Balayage : lectures d'admin et d'usager, génération et analyse en échec."""
+        from api import tasks
         theme = creer_theme()
         creer_question(theme)
-        self.mistral.chat.complete.side_effect = RuntimeError('401 Unauthorized')
-        self.mistral.beta.agents.create.side_effect = RuntimeError('401 Unauthorized')
-        from api import tasks
-        generation = GenerationIA.objects.create(theme=theme, difficulte='facile', nombre_demande=1)
+        self.reseau_ia(hub=[hub_409('not_ready')])
+        generation = GenerationIA.objects.create(theme=theme, difficulte='facile', nombre_demande=1,
+                                                 owner_sub='sub-admin')
         tasks.generer_questions(generation.id)
-        tasks.analyser_resultats('alice@ssolab.local')
+        session = QuizSession.objects.create(utilisateur_email='alice@ssolab.local', utilisateur_sub='sub-alice')
+        tasks.analyser_resultats('alice@ssolab.local', session.id)
         reponses = [
-            self.admin.get(self.URL), self.admin.get('/api/me/'), self.admin.get('/api/generation-ia/'),
+            self.admin.get('/api/me/'), self.admin.get('/api/generation-ia/'),
             self.admin.get(f'/api/generation-ia/{generation.id}/statut/'), self.admin.get('/api/questions/'),
             self.admin.post('/api/assistant-fiches/message/', {'message': 'x', 'theme_id': theme.id}, format='json'),
             self.alice.get('/api/me/'), self.alice.get('/api/themes/'), self.alice.get('/api/quiz/historique/'),
         ]
-        self.assertEqual([r.status_code for r in reponses], [200, 200, 200, 200, 200, 502, 200, 200, 200])
+        self.assertEqual([r.status_code for r in reponses], [200, 200, 200, 200, 410, 200, 200, 200])
         for r in reponses:
-            self.assertNotIn('SECRET', r.content.decode())
-        # La clé a bien servi (sinon le balayage ne prouverait rien).
-        self.Mistral.assert_called_with(api_key=CLE_MISTRAL)
-        self.assertEqual(GenerationIA.objects.get().statut, 'erreur')
-
-    def test_amorcage_depuis_l_environnement_n_ecrase_jamais_une_cle(self):
-        with override_settings(MISTRAL_API_KEY_BOOTSTRAP=''):
-            call_command('seed_config_mistral', stdout=StringIO())
-        self.assertEqual((ConfigurationMistral.get().api_key, ConfigurationMistral.get().actif), ('', False))
-        with override_settings(MISTRAL_API_KEY_BOOTSTRAP='cle-env'):
-            sortie = StringIO()
-            call_command('seed_config_mistral', stdout=sortie)
-            self.assertNotIn('cle-env', sortie.getvalue())
-        self.assertEqual((ConfigurationMistral.get().api_key, ConfigurationMistral.get().actif), ('cle-env', True))
-        # Un administrateur la change : le déploiement suivant ne la remet pas d'aplomb.
-        self.admin.patch(self.URL, {'api_key': 'cle-admin'}, format='json')
-        with override_settings(MISTRAL_API_KEY_BOOTSTRAP='cle-env'):
-            call_command('seed_config_mistral', stdout=StringIO())
-        self.assertEqual(ConfigurationMistral.get().api_key, 'cle-admin')
+            for secret in SECRETS:
+                self.assertNotIn(secret, r.content.decode())
+        # L'IA a bien été sollicitée (sinon le balayage ne prouverait rien).
+        self.assertTrue(self.reseau.vers('hub'))
+        self.assertEqual(GenerationIA.objects.get().erreur_code, 'ai_not_ready')

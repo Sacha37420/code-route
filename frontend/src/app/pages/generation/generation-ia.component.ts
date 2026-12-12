@@ -1,25 +1,20 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiService } from '../../core/api.service';
-import { AssistantFichesComponent } from './assistant-fiches.component';
+import { ApiService, aiManageUrl } from '../../core/api.service';
 import { Difficulte, GenerationIA, GenerationIADetail, QuestionAdmin, Theme } from '../../core/models';
 
 const POLL_INTERVAL_MS = 3000;
 
-type Onglet = 'questions' | 'fiches';
-
 @Component({
   selector: 'app-generation-ia',
   standalone: true,
-  imports: [FormsModule, DatePipe, AssistantFichesComponent],
+  imports: [FormsModule, DatePipe],
   templateUrl: './generation-ia.component.html',
   styleUrl: './generation-ia.component.scss',
 })
 export class GenerationIaComponent implements OnInit, OnDestroy {
   private api = inject(ApiService);
-
-  onglet = signal<Onglet>('questions');
 
   themes = signal<Theme[]>([]);
   generations = signal<GenerationIA[]>([]);
@@ -29,7 +24,11 @@ export class GenerationIaComponent implements OnInit, OnDestroy {
   themeId: number | null = null;
   difficulte: Difficulte = 'facile';
   nombreDemande = 5;
-  deepsearch = false;
+
+  /** Refus de l'IA du lab au lancement (pas activée, crédit épuisé…) : `detail`
+   *  affiché tel quel, et le lien « Activer l'IA » s'il est fourni. */
+  erreurLancement = signal<string | null>(null);
+  lienActivation = signal<string | null>(null);
 
   ouverte = signal<GenerationIADetail | undefined>(undefined);
 
@@ -65,17 +64,30 @@ export class GenerationIaComponent implements OnInit, OnDestroy {
   lancer(): void {
     if (!this.themeId) return;
     this.lancement.set(true);
-    this.api.lancerGenerationIA(this.themeId, this.difficulte, this.nombreDemande, this.deepsearch).subscribe({
+    this.erreurLancement.set(null);
+    this.lienActivation.set(null);
+    this.api.lancerGenerationIA(this.themeId, this.difficulte, this.nombreDemande).subscribe({
       next: () => {
         this.lancement.set(false);
         this.charger();
       },
-      error: () => this.lancement.set(false),
+      error: err => {
+        this.lancement.set(false);
+        const corps = err?.error;
+        this.erreurLancement.set(
+          typeof corps?.detail === 'string' ? corps.detail : "La génération n'a pas pu être lancée.",
+        );
+        this.lienActivation.set(aiManageUrl(corps));
+      },
     });
   }
 
   voir(id: number): void {
     this.api.getStatutGenerationIA(id).subscribe(detail => this.ouverte.set(detail));
+  }
+
+  lienGeneration(g: GenerationIA): string | null {
+    return aiManageUrl({ manage_url: g.manage_url ?? undefined });
   }
 
   fermer(): void {

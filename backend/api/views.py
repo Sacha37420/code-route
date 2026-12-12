@@ -1,6 +1,5 @@
 import json
 import mimetypes
-import re
 from uuid import uuid4
 
 from django.conf import settings
@@ -15,18 +14,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import mistral_client, prompts_mistral, storage_client
+from . import lab_ai, storage_client
+from .ai_errors import ai_error_response
 from .tasks import analyser_resultats, generer_questions
 from .models import (
     Theme, FicheCours, SiteExterne, Question, Reponse, QuizSession, QuizReponse,
-    ConfigurationMistral, AnalyseIA, GenerationIA,
+    AnalyseIA, GenerationIA,
 )
 from .permissions import IsAdmin, IsAdminOrReadOnly
 from .serializers import (
     ThemeSerializer, FicheCoursSerializer, SiteExterneSerializer,
     QuestionAdminSerializer, QuestionQuizSerializer, QuestionReviewSerializer,
     QuizSessionSerializer, QuizSessionDetailSerializer,
-    ConfigurationMistralSerializer, AnalyseIASerializer,
+    AnalyseIASerializer,
     GenerationIASerializer, GenerationIADetailSerializer, deja_repondue,
 )
 
@@ -247,6 +247,8 @@ class QuizDemarrerView(APIView):
         with transaction.atomic():
             session = QuizSession.objects.create(
                 utilisateur_email=request.user.email,
+                # L'analyse de fin de quiz paie l'IA du lab au nom de l'élève.
+                utilisateur_sub=request.user.sub,
                 themes_filtres=','.join(str(t) for t in themes_ids),
                 difficulte_filtree=difficulte,
                 nombre_questions=len(disponibles),
@@ -328,8 +330,14 @@ class QuizTerminerView(APIView):
         if session.date_fin is None:
             session.date_fin = timezone.now()
             session.score = session.reponses_donnees.filter(correcte=True).count()
-            session.save(update_fields=['date_fin', 'score'])
-            analyser_resultats.delay(session.utilisateur_email)
+            # Session commencée avant le chantier « modal-ia » : l'élève qui la
+            # termine (c'est la sienne, cf. _get_owned_session) donne son `sub`.
+            if not session.utilisateur_sub:
+                session.utilisateur_sub = request.user.sub
+            session.save(update_fields=['date_fin', 'score', 'utilisateur_sub'])
+            # Seul l'identifiant de session passe par le courtier : la tâche relit
+            # le `sub` en base (jamais de jeton dans un argument Celery).
+            analyser_resultats.delay(session.utilisateur_email, session.id)
 
         return Response(QuizSessionSerializer(session).data)
 
@@ -370,24 +378,6 @@ class IllustrationsDisponiblesView(APIView):
         return Response(manifest)
 
 
-class ConfigurationMistralView(APIView):
-    """GET/PATCH /api/configuration-mistral/ — singleton, réservé aux
-    ADMIN_EMAILS. `api_key` n'est jamais renvoyé (write-only, cf. serializer)."""
-
-    permission_classes = [IsAuthenticated, IsAdmin]
-
-    def get(self, request):
-        return Response(ConfigurationMistralSerializer(ConfigurationMistral.get()).data)
-
-    def patch(self, request):
-        serializer = ConfigurationMistralSerializer(
-            ConfigurationMistral.get(), data=request.data, partial=True,
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-
 class MonBilanView(APIView):
     """GET /api/mon-bilan/ — dernière analyse IA de l'utilisateur courant.
     404 tant qu'aucun quiz n'a encore été terminé (pas d'AnalyseIA générée)."""
@@ -406,7 +396,12 @@ class MonBilanView(APIView):
 
 class GenerationIALancerView(APIView):
     """POST /api/generation-ia/lancer/ — {theme_id, difficulte, nombre_demande}.
-    Toujours manuel (page admin), jamais déclenché automatiquement."""
+    Toujours manuel (page admin), jamais déclenché automatiquement.
+
+    Qui paie : l'administrateur qui lance (`owner_sub`, relu par la tâche Celery).
+    L'IA du lab est vérifiée d'abord (`lab_ai.status`, sans appeler le modèle) :
+    pas activée ou budget atteint ⇒ 409 `ai_*` tout de suite, rien n'est créé.
+    `deepsearch` (recherche web Mistral, retirée — D5) est accepté et ignoré."""
 
     permission_classes = [IsAuthenticated, IsAdmin]
 
@@ -420,11 +415,17 @@ class GenerationIALancerView(APIView):
         except (TypeError, ValueError):
             return Response({'detail': 'nombre_demande invalide.'}, status=status.HTTP_400_BAD_REQUEST)
         nombre_demande = max(1, min(nombre_demande, 20))
-        deepsearch = bool(request.data.get('deepsearch'))
+
+        try:
+            etat = lab_ai.status(user_token=request.auth)
+            if not etat['ready']:
+                raise lab_ai.LabAIError(etat['code'])
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
 
         generation = GenerationIA.objects.create(
             theme=theme, difficulte=difficulte, nombre_demande=nombre_demande,
-            statut='en_cours', deepsearch=deepsearch,
+            statut='en_cours', owner_sub=request.user.sub,
         )
         generer_questions.delay(generation.id)
         return Response(GenerationIASerializer(generation).data, status=status.HTTP_201_CREATED)
@@ -454,60 +455,20 @@ class GenerationIAStatutView(APIView):
         return Response(GenerationIADetailSerializer(generation).data)
 
 
-_RE_BLOC_JSON = re.compile(r'```json\s*(\{.*?\})\s*```', re.DOTALL)
-
-
-def _extraire_proposition(texte: str) -> dict | None:
-    """Cherche un bloc ```json {...} ``` dans la réponse de l'assistant fiches
-    et le désérialise — best-effort, une réponse purement conversationnelle
-    (question, discussion) n'en contient légitimement aucun."""
-    match = _RE_BLOC_JSON.search(texte)
-    if not match:
-        return None
-    try:
-        proposition = json.loads(match.group(1))
-    except json.JSONDecodeError:
-        return None
-    if proposition.get('action') not in ('creer', 'modifier'):
-        return None
-    return proposition
-
-
 class AssistantFichesView(APIView):
-    """POST /api/assistant-fiches/message/ — chat admin pour analyser, corriger,
-    étendre ou créer des fiches de cours, avec le contenu déjà existant du thème
-    en contexte. `deepsearch=True` (au premier message seulement — les outils
-    sont fixés au démarrage de la conversation) active le connecteur web_search."""
+    """POST /api/assistant-fiches/message/ — RETIRÉ (chantier « modal-ia », D5).
+
+    L'assistant fiches reposait sur l'API Agents de Mistral et son connecteur de
+    recherche web (`web_search`), sans équivalent sur l'IA du lab. La route garde
+    son chemin et répond 410 avec un code stable, pour qu'un ancien frontend
+    affiche un message clair au lieu d'une erreur. Réservée aux admins comme avant.
+    """
 
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def post(self, request):
-        message = (request.data.get('message') or '').strip()
-        if not message:
-            return Response({'detail': 'message requis.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        conversation_id = request.data.get('conversation_id')
-        deepsearch = bool(request.data.get('deepsearch'))
-
-        try:
-            if conversation_id:
-                resultat = mistral_client.continuer_conversation(conversation_id, message)
-            else:
-                theme = get_object_or_404(Theme, pk=request.data.get('theme_id'))
-                fiches = [
-                    {'id': f.id, 'titre': f.titre, 'contenu': f.contenu}
-                    for f in FicheCours.objects.filter(theme=theme).order_by('ordre')
-                ]
-                instructions = prompts_mistral.construire_contexte_assistant_fiches(theme.nom, fiches)
-                resultat = mistral_client.demarrer_conversation(instructions, message, deepsearch=deepsearch)
-        except mistral_client.MistralNonConfigure as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        except mistral_client.MistralError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-
-        return Response({
-            'conversation_id': resultat['conversation_id'],
-            'reponse_texte': resultat['texte'],
-            'proposition': _extraire_proposition(resultat['texte']),
-            'citations': resultat['citations'],
-        })
+        return Response(
+            {'code': 'ai_feature_removed',
+             'detail': "L'assistant fiches a été retiré de l'application."},
+            status=status.HTTP_410_GONE,
+        )

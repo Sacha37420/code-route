@@ -1,48 +1,28 @@
 <main class="page">
   <header class="page-header">
     <h1>Paramétrage</h1>
-    <p class="subtitle">Configuration Mistral — clé API globale du lab, réservée aux administrateurs.</p>
+    <p class="subtitle">Réservé aux administrateurs.</p>
   </header>
 
-  @if (loading()) {
-    <p class="hint">Chargement…</p>
-  } @else {
-    <form class="card edit-form" (ngSubmit)="enregistrer()">
-      <label class="checkbox-line">
-        <input type="checkbox" [(ngModel)]="actif" name="actif" />
-        Configuration active
-      </label>
+  <section class="card">
+    <h3>IA du lab</h3>
+    <p class="hint">
+      La génération de questions et le bilan personnalisé utilisent l'IA du lab, avec le
+      compte de la personne concernée : l'administrateur qui lance une génération, l'élève
+      pour son bilan. Chacun l'active pour lui-même — aucune clé n'est saisie ici.
+    </p>
+    <a class="btn-secondary" href="/oauth-hub/ai?app=code-route">Activer l'IA de cette application</a>
+  </section>
 
-      <label>Modèle
-        <input class="input" type="text" [(ngModel)]="modele" name="modele" />
-      </label>
-
-      <label>Clé API
-        <input
-          class="input" type="password" [(ngModel)]="nouvelleCle" name="cle"
-          [placeholder]="config()?.has_key ? '•••••••• (déjà enregistrée — laisser vide pour ne pas la changer)' : 'Aucune clé enregistrée'"
-        />
-      </label>
-
-      <p class="hint">
-        La clé n'est jamais réaffichée une fois enregistrée, y compris ici. Amorcée
-        automatiquement au déploiement depuis <code>MISTRAL_API_KEY</code> si aucune
-        clé n'existait encore.
-      </p>
-
-      <button class="btn-primary" type="submit">{{ enregistre() ? 'Enregistré ✓' : 'Enregistrer' }}</button>
-    </form>
-
-    <section class="card">
-      <h3>Outils d'administration</h3>
-      <p class="hint">
-        Token Bearer courant, de courte durée de vie — utile pour lancer une commande de
-        gestion ponctuelle (ex. <code>seed_illustrations_wikimedia</code>) : le passer par
-        la variable <code>SEED_TOKEN</code> ou sur l'entrée standard, pas en argument.
-      </p>
-      <button class="btn-secondary" type="button" (click)="copierToken()">
-        {{ tokenCopie() ? 'Copié ✓' : 'Copier mon token' }}
-      </button>
-    </section>
-  }
+  <section class="card">
+    <h3>Outils d'administration</h3>
+    <p class="hint">
+      Token Bearer courant, de courte durée de vie — utile pour lancer une commande de
+      gestion ponctuelle (ex. <code>seed_illustrations_wikimedia</code>) : le passer par
+      la variable <code>SEED_TOKEN</code> ou sur l'entrée standard, pas en argument.
+    </p>
+    <button class="btn-secondary" type="button" (click)="copierToken()">
+      {{ tokenCopie() ? 'Copié ✓' : 'Copier mon token' }}
+    </button>
+  </section>
 </main>

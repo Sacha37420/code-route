@@ -1,8 +1,9 @@
 from rest_framework import serializers
 
+from . import lab_ai
 from .models import (
     Theme, FicheCours, SiteExterne, Question, Reponse, QuizSession, QuizReponse,
-    ConfigurationMistral, AnalyseIA, GenerationIA,
+    AnalyseIA, GenerationIA,
 )
 
 
@@ -229,35 +230,7 @@ class QuizSessionDetailSerializer(serializers.ModelSerializer):
         ]
 
 
-# ── Mistral (Lot 3) ──────────────────────────────────────────────────────────
-
-class ConfigurationMistralSerializer(serializers.ModelSerializer):
-    """`api_key` en écriture seule (jamais renvoyé par l'API, cf. brief) —
-    `has_key` indique juste sa présence, comme restauration/robot-lab."""
-
-    api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    has_key = serializers.SerializerMethodField()
-
-    class Meta:
-        model = ConfigurationMistral
-        fields = ['actif', 'api_key', 'has_key', 'modele', 'updated_at']
-        read_only_fields = ['updated_at']
-
-    def get_has_key(self, obj) -> bool:
-        return bool(obj.api_key)
-
-    def update(self, instance, validated_data):
-        # Une chaîne vide dans api_key ne doit jamais effacer une clé déjà
-        # enregistrée : le formulaire Paramétrage la laisse vide par défaut
-        # (write-only, jamais réaffichée) pour ne pas changer la clé par erreur.
-        nouvelle_cle = validated_data.pop('api_key', '')
-        if nouvelle_cle:
-            instance.api_key = nouvelle_cle
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-        return instance
-
+# ── Bilan IA (Lot 3) ─────────────────────────────────────────────────────────
 
 class AnalyseIASerializer(serializers.ModelSerializer):
     class Meta:
@@ -269,14 +242,25 @@ class AnalyseIASerializer(serializers.ModelSerializer):
 
 class GenerationIASerializer(serializers.ModelSerializer):
     theme_nom = serializers.CharField(source='theme.nom', read_only=True)
+    # Lien « Activer l'IA de cette application » quand l'IA du lab a refusé
+    # (`ai_not_ready`, `ai_budget`) ; `null` sinon.
+    manage_url = serializers.SerializerMethodField()
 
     class Meta:
         model = GenerationIA
         fields = [
             'id', 'theme', 'theme_nom', 'difficulte', 'date', 'modele',
-            'nombre_demande', 'nombre_genere', 'statut', 'erreur_message', 'deepsearch',
+            'nombre_demande', 'nombre_genere', 'statut', 'erreur_message', 'erreur_code',
+            'manage_url', 'deepsearch',
         ]
-        read_only_fields = ['date', 'modele', 'nombre_genere', 'statut', 'erreur_message']
+        read_only_fields = ['date', 'modele', 'nombre_genere', 'statut', 'erreur_message',
+                            'erreur_code', 'deepsearch']
+
+    def get_manage_url(self, obj) -> str | None:
+        code = (obj.erreur_code or '').removeprefix('ai_')
+        if code in ('not_ready', 'budget'):
+            return lab_ai.LabAIError(code).manage_url
+        return None
 
 
 class GenerationIADetailSerializer(GenerationIASerializer):
