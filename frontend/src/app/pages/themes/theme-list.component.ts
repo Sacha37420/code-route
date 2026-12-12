@@ -20,6 +20,7 @@ export class ThemeListComponent implements OnInit {
   creating = signal(false);
   nouveauNom = '';
   nouvelleDescription = '';
+  erreur = signal('');
 
   ngOnInit(): void {
     this.load();
@@ -46,18 +47,26 @@ export class ThemeListComponent implements OnInit {
 
   submitCreate(): void {
     if (!this.nouveauNom.trim()) return;
+    this.erreur.set('');
     this.api.createTheme({
       nom: this.nouveauNom.trim(),
       description: this.nouvelleDescription.trim(),
       ordre: this.themes().length,
-    }).subscribe(() => {
-      this.cancelCreate();
-      this.load();
+    }).subscribe({
+      next: () => {
+        this.cancelCreate();
+        this.load();
+      },
+      error: () => this.erreur.set("Le thème n'a pas pu être créé. Réessayez."),
     });
   }
 
   supprimer(theme: Theme): void {
     if (!confirm(`Supprimer le thème « ${theme.nom} » ? Ses fiches, ses questions et les réponses déjà données à ces questions dans les quiz seront supprimées aussi.`)) return;
-    this.api.deleteTheme(theme.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.deleteTheme(theme.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("Le thème n'a pas pu être supprimé. Réessayez."),
+    });
   }
 }

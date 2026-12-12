@@ -7,6 +7,10 @@
     </p>
   </header>
 
+  @if (erreur()) {
+    <p class="erreur" role="alert">{{ erreur() }}</p>
+  }
+
   @if (loading()) {
     <p class="hint">Chargement…</p>
   } @else {

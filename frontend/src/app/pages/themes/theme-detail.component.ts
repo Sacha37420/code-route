@@ -22,6 +22,7 @@ export class ThemeDetailComponent implements OnInit {
   isAdmin = signal(false);
   creating = signal(false);
   nouveauTitre = '';
+  erreur = signal('');
 
   ngOnInit(): void {
     this.themeId = Number(this.route.snapshot.paramMap.get('id'));
@@ -45,19 +46,27 @@ export class ThemeDetailComponent implements OnInit {
 
   submitCreate(): void {
     if (!this.nouveauTitre.trim()) return;
+    this.erreur.set('');
     const fd = new FormData();
     fd.set('theme', String(this.themeId));
     fd.set('titre', this.nouveauTitre.trim());
     fd.set('contenu', '');
     fd.set('ordre', String(this.fiches().length));
-    this.api.createFiche(fd).subscribe(() => {
-      this.cancelCreate();
-      this.load();
+    this.api.createFiche(fd).subscribe({
+      next: () => {
+        this.cancelCreate();
+        this.load();
+      },
+      error: () => this.erreur.set("La fiche n'a pas pu être créée. Réessayez."),
     });
   }
 
   supprimer(fiche: FicheCours): void {
     if (!confirm(`Supprimer la fiche « ${fiche.titre} » ?`)) return;
-    this.api.deleteFiche(fiche.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.deleteFiche(fiche.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("La fiche n'a pas pu être supprimée. Réessayez."),
+    });
   }
 }
