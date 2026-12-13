@@ -21,6 +21,8 @@ export class BilanComponent implements OnInit {
   loading = signal(true);
   aucunHistorique = signal(false);
   erreur = signal(false);
+  // Vrai quand un quiz a été terminé après la dernière analyse : le bilan affiché est en retard.
+  analyseEnCours = signal(false);
 
   ngOnInit(): void {
     this.api.getThemes().subscribe(themes => this.themes.set(themes));
@@ -28,12 +30,26 @@ export class BilanComponent implements OnInit {
       next: (analyse) => {
         this.analyse.set(analyse);
         this.loading.set(false);
+        this.verifierRetard(analyse);
       },
       error: (err) => {
         if (err.status === 404) this.aucunHistorique.set(true);
         else this.erreur.set(true);
         this.loading.set(false);
       },
+    });
+  }
+
+  private verifierRetard(analyse: AnalyseIA): void {
+    // Best effort : sans l'historique, on n'affiche simplement pas l'indication.
+    this.api.getHistorique().subscribe({
+      next: (sessions) => {
+        const dateAnalyse = new Date(analyse.date).getTime();
+        this.analyseEnCours.set(
+          sessions.some(s => s.date_fin && new Date(s.date_fin).getTime() > dateAnalyse),
+        );
+      },
+      error: () => {},
     });
   }
 
