@@ -25,6 +25,7 @@ export class FicheDetailComponent implements OnInit {
   editing = signal(false);
   banque = signal<IllustrationDisponible[]>([]);
   showBanque = signal(false);
+  erreur = signal('');
 
   // Champs d'édition
   editTitre = '';
@@ -89,10 +90,14 @@ export class FicheDetailComponent implements OnInit {
     fd.set('ordre', String(this.editOrdre));
     fd.set('illustration_path', item.relative_path);
     fd.set('illustration_credit', item.credit);
-    this.api.updateFiche(fiche.id, fd).subscribe(updated => {
-      this.fiche.set(updated);
-      this.editCredit = updated.illustration_credit;
-      this.showBanque.set(false);
+    this.erreur.set('');
+    this.api.updateFiche(fiche.id, fd).subscribe({
+      next: updated => {
+        this.fiche.set(updated);
+        this.editCredit = updated.illustration_credit;
+        this.showBanque.set(false);
+      },
+      error: () => this.erreur.set("L'illustration n'a pas pu être choisie. Réessayez."),
     });
   }
 
@@ -105,16 +110,24 @@ export class FicheDetailComponent implements OnInit {
     fd.set('ordre', String(this.editOrdre));
     fd.set('illustration_credit', this.editCredit);
     if (this.fichierChoisi) fd.set('illustration_file', this.fichierChoisi);
-    this.api.updateFiche(fiche.id, fd).subscribe(updated => {
-      this.fiche.set(updated);
-      this.renderMarkdown(updated.contenu);
-      this.cancelEdit();
+    this.erreur.set('');
+    this.api.updateFiche(fiche.id, fd).subscribe({
+      next: updated => {
+        this.fiche.set(updated);
+        this.renderMarkdown(updated.contenu);
+        this.cancelEdit();
+      },
+      error: () => this.erreur.set("La fiche n'a pas pu être enregistrée. Réessayez."),
     });
   }
 
   supprimer(): void {
     const fiche = this.fiche()!;
     if (!confirm(`Supprimer la fiche « ${fiche.titre} » ?`)) return;
-    this.api.deleteFiche(fiche.id).subscribe(() => this.router.navigate(['/themes', fiche.theme]));
+    this.erreur.set('');
+    this.api.deleteFiche(fiche.id).subscribe({
+      next: () => this.router.navigate(['/themes', fiche.theme]),
+      error: () => this.erreur.set("La fiche n'a pas pu être supprimée. Réessayez."),
+    });
   }
 }

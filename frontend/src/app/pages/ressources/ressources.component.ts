@@ -17,6 +17,7 @@ export class RessourcesComponent implements OnInit {
   loading = signal(true);
   isAdmin = signal(false);
   creating = signal(false);
+  erreur = signal('');
 
   nouveau: Partial<SiteExterne> = { statut: 'gratuit' };
 
@@ -44,18 +45,26 @@ export class RessourcesComponent implements OnInit {
 
   submitCreate(): void {
     if (!this.nouveau.nom?.trim() || !this.nouveau.url?.trim()) return;
+    this.erreur.set('');
     this.api.createSiteExterne({
       ...this.nouveau,
       ordre: this.sites().length,
       date_verification: new Date().toISOString().slice(0, 10),
-    }).subscribe(() => {
-      this.cancelCreate();
-      this.load();
+    }).subscribe({
+      next: () => {
+        this.cancelCreate();
+        this.load();
+      },
+      error: () => this.erreur.set("Le site n'a pas pu être ajouté. Réessayez."),
     });
   }
 
   supprimer(site: SiteExterne): void {
     if (!confirm(`Supprimer « ${site.nom} » ?`)) return;
-    this.api.deleteSiteExterne(site.id).subscribe(() => this.load());
+    this.erreur.set('');
+    this.api.deleteSiteExterne(site.id).subscribe({
+      next: () => this.load(),
+      error: () => this.erreur.set("Le site n'a pas pu être supprimé. Réessayez."),
+    });
   }
 }
