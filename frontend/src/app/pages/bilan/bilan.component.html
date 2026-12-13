@@ -22,6 +22,9 @@
              bandeau du haut dit l'état d'aujourd'hui. -->
         <app-ai-error [error]="e" />
       }
+      @if (analyseEnCours()) {
+        <p class="hint" role="status">Analyse en cours : ce bilan ne tient pas encore compte de votre dernier quiz. Rechargez la page dans un instant.</p>
+      }
       <p class="date-analyse">Dernière mise à jour : {{ a.date | date:'dd/MM/yyyy HH:mm' }}</p>
     </div>
 
