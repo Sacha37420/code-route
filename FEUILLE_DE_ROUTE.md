@@ -22,13 +22,19 @@ l'IA du lab (Modal, compte de chaque utilisateur), voir Lot 5.*
 - [x] ≈ 90 tests backend (`backend/api/tests/`) ; `cloisonnement.spec.ts` identique au gabarit
 **Vérifié le :** 2026-10-31 — relevé par lecture (version en service = `10374c6`), tests non rejoués.
 
-## Lot 2 — Vérification en navigateur du correctif du quiz   ·   statut : à faire
+## Lot 2 — Vérification en navigateur du correctif du quiz   ·   statut : livré
 **Objectif :** prouver `10374c6`. Le rapport le dit « non vérifié en navigateur, ni par un build ».
 **Tâches :**
-- [ ] Jouer dans `lab-runner`, avec `e2e_member`, les scénarios du troisième tour de `chantiers/tests/rapports/route-robot.md`
+- [x] Jouer dans `lab-runner`, avec `e2e_member`, les scénarios du troisième tour de `chantiers/tests/rapports/route-robot.md`
 **Tests à passer avant de clore le lot :**
-- [ ] Les scénarios passent ; un quiz interrompu reprend à la première question sans réponse ; une erreur d'API s'affiche
-**Vérifié le :**
+- [x] Les scénarios passent ; un quiz interrompu reprend à la première question sans réponse ; une erreur d'API s'affiche
+**Vérifié le :** 2026-12-20 — version en service `0242772`, Chromium de `lab-runner`, `e2e_member`, API réelle. Les huit
+scénarios passent (18 contrôles) : parcours normal (un `GET` de la session à l'ouverture, un `repondre/` par question) ;
+F5 sur la question 2 → « Question 2 / 3 », rien de coché ; F5 pendant une correction → question suivante ; F5 tout
+répondu → « Quiz terminé », score sur 3 ; deux onglets → `409` puis `GET` de la session, l'onglet passe à la question 2
+sans message ; hors connexion → bandeau sous « Valider », bouton réactivé, puis correction et bandeau retiré une fois en
+ligne ; bandeau lisible en thème sombre (`--danger-tint`/`--danger`) ; double clic → un seul `repondre/` ; correction
+détaillée inchangée.
 
 ## Lot 3 — Sessions abandonnées dans le bilan   ·   statut : à faire
 **Objectif :** Ⓟ à décider. Une session non terminée compte aujourd'hui comme des échecs dans « Mon bilan ».
