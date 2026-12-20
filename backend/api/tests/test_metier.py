@@ -575,6 +575,28 @@ class AnalyseDesResultatsTests(CasRoute):
         self.assertIn("activez l'IA de cette application", analyse.resume_texte)
         self.assertEqual(reseau.vers('modal'), [])
 
+    def test_session_non_terminee_exclue_du_bilan(self):
+        """Lot 3 : un quiz abandonné (jamais terminé) n'entre pas dans les statistiques,
+        ni ses réponses données, ni ses questions restées sans réponse."""
+        sid = self._jouer(self.alice, {'S0'})
+        ouverte = self.alice.post('/api/quiz/demarrer/', {'nombre_questions': 50}, format='json').json()['session']['id']
+        q, ok, _ = self.questions[3]                       # P0 répondue juste, le reste sans réponse
+        self.alice.post(f'/api/quiz/{ouverte}/repondre/', {'question': q.id, 'reponses_choisies': ok}, format='json')
+        self.assertIsNone(QuizSession.objects.get(pk=ouverte).date_fin)
+        self.reseau_ia(hub=[hub_409('not_ready')])
+        tasks.analyser_resultats('alice@ssolab.local', sid)
+        self.assertEqual(AnalyseIA.objects.get().contenu['stats_par_theme'], {
+            'Signalisation': {'total': 3, 'correctes': 1, 'taux_reussite': 33},
+            'Priorités': {'total': 1, 'correctes': 0, 'taux_reussite': 0},
+        })
+
+    def test_seulement_une_session_ouverte_pas_d_analyse(self):
+        ouverte = self.alice.post('/api/quiz/demarrer/', {'nombre_questions': 50}, format='json').json()['session']['id']
+        q, _, ko = self.questions[0]
+        self.alice.post(f'/api/quiz/{ouverte}/repondre/', {'question': q.id, 'reponses_choisies': ko[:1]}, format='json')
+        tasks.analyser_resultats('alice@ssolab.local')
+        self.assertEqual(AnalyseIA.objects.count(), 0)
+
     def test_diagnostic_paye_par_l_eleve_et_contexte_transmis(self):
         sid = self._jouer(self.alice, {'S0', 'S1'})
         reseau = self.reseau_ia(modal=[modal_json({

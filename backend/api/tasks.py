@@ -40,9 +40,11 @@ def analyser_resultats(utilisateur_email: str, session_id: int | None = None) ->
             .first()
         ) or ''
 
+    # Sessions terminées seulement (lot 3, décision du propriétaire du 2026-12-20) : un quiz
+    # abandonné ne compte pas dans le bilan — ses questions sans réponse n'y sont pas des échecs.
     reponses = (
         QuizReponse.objects
-        .filter(session__utilisateur_email__iexact=utilisateur_email)
+        .filter(session__utilisateur_email__iexact=utilisateur_email, session__date_fin__isnull=False)
         .select_related('question__theme')
     )
     if not reponses.exists():

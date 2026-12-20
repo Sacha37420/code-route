@@ -36,13 +36,14 @@ sans message ; hors connexion → bandeau sous « Valider », bouton réactivé,
 ligne ; bandeau lisible en thème sombre (`--danger-tint`/`--danger`) ; double clic → un seul `repondre/` ; correction
 détaillée inchangée.
 
-## Lot 3 — Sessions abandonnées dans le bilan   ·   statut : à faire
-**Objectif :** Ⓟ à décider. Une session non terminée compte aujourd'hui comme des échecs dans « Mon bilan ».
+## Lot 3 — Sessions abandonnées dans le bilan   ·   statut : livré
+**Objectif :** une session non terminée comptait comme des échecs dans « Mon bilan ». Décision du propriétaire
+(2026-12-20) : **exclure** les sessions non terminées.
 **Tâches :**
-- [ ] Ⓟ Exclure les sessions non terminées, ou les afficher à part
+- [x] `analyser_resultats` (`api/tasks.py`) ne lit que les réponses des sessions terminées (`date_fin` posée)
 **Tests à passer avant de clore le lot :**
-- [ ] Test `MonBilan` sur une session ouverte, conforme à la règle retenue
-**Vérifié le :**
+- [x] `test_session_non_terminee_exclue_du_bilan`, `test_seulement_une_session_ouverte_pas_d_analyse` (`test_metier.py`)
+**Vérifié le :** 2026-12-20 — 172 tests backend verts (`chantiers/tests/essai.sh`, base jetable).
 
 ## Lot 4 — Gabarit front, documentation et chemin à portes   ·   statut : en cours
 **Objectif :** même comportement que le gabarit corrigé (T3), un README, un déploiement par le moteur (T1).
