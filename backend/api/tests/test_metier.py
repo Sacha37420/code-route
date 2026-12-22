@@ -278,6 +278,19 @@ class BanqueDeQuestionsTests(CasRoute):
         self.assertEqual([q['enonce'] for q in self.admin.get('/api/questions/?statut=proposee').json()], ['B'])
         self.assertEqual({q['enonce'] for q in self.admin.get(f'/api/questions/?theme={self.theme.id}').json()}, {'A', 'B'})
 
+    def test_identifiant_de_theme_mal_forme_refuse_sans_erreur_500(self):
+        creer_question(self.theme, 'A')
+        for route, client in (('/api/questions/', self.admin), ('/api/fiches/', self.alice)):
+            for valeur in ('abc', '1.5', '-1'):
+                with self.subTest(route=route, valeur=valeur):
+                    self.assertEqual(client.get(f'{route}?theme={valeur}').status_code, 400)
+        for valeur in ('abc', '', True, {'id': 1}):
+            with self.subTest(theme_id=valeur):
+                r = self.admin.post('/api/generation-ia/lancer/',
+                                    {'theme_id': valeur, 'difficulte': 'facile'}, format='json')
+                self.assertEqual(r.status_code, 400)
+        self.assertFalse(GenerationIA.objects.exists())
+
     def test_question_sans_bonne_reponse_refusee_a_l_enregistrement(self):
         for reponses in ([], [{'texte': 'a', 'correcte': False}, {'texte': 'b', 'correcte': False}],
                          [{'texte': 'a'}, {'texte': 'b'}]):

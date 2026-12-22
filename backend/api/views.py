@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -37,6 +37,14 @@ WIKIMEDIA_MANIFEST_PATH = 'wikimedia/manifest.json'
 
 def _auth_header(request) -> str:
     return f'Bearer {request.auth}'
+
+
+def _identifiant_theme(valeur) -> int:
+    """Identifiant de thème venu du client (`?theme=`, `theme_id`) : un entier, sinon 400.
+    Passé tel quel au filtre, `abc` levait une ValueError de Django : erreur 500."""
+    if isinstance(valeur, bool) or not str(valeur).isdecimal():
+        raise ValidationError({'theme': 'Identifiant de thème invalide.'})
+    return int(valeur)
 
 
 class MeView(APIView):
@@ -95,7 +103,7 @@ class FicheCoursViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset()
         theme_id = self.request.query_params.get('theme')
         if theme_id:
-            qs = qs.filter(theme_id=theme_id)
+            qs = qs.filter(theme_id=_identifiant_theme(theme_id))
         return qs
 
     def perform_create(self, serializer):
@@ -161,7 +169,7 @@ class QuestionViewSet(viewsets.ModelViewSet):
         theme_id = self.request.query_params.get('theme')
         statut = self.request.query_params.get('statut')
         if theme_id:
-            qs = qs.filter(theme_id=theme_id)
+            qs = qs.filter(theme_id=_identifiant_theme(theme_id))
         if statut:
             qs = qs.filter(statut=statut)
         return qs
@@ -406,7 +414,8 @@ class GenerationIALancerView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def post(self, request):
-        theme = get_object_or_404(Theme, pk=request.data.get('theme_id'))
+        theme_id = request.data.get('theme_id')
+        theme = get_object_or_404(Theme, pk=None if theme_id is None else _identifiant_theme(theme_id))
         difficulte = request.data.get('difficulte')
         if difficulte not in ('facile', 'moyen', 'difficile'):
             return Response({'detail': 'difficulte invalide.'}, status=status.HTTP_400_BAD_REQUEST)
