@@ -35,6 +35,12 @@ from .serializers import (
 WIKIMEDIA_MANIFEST_PATH = 'wikimedia/manifest.json'
 
 
+# Seuls types rendus tels quels ; tout autre (html…) part en application/octet-stream.
+TYPES_ILLUSTRATION_EN_LIGNE = frozenset({
+    'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml',
+})
+
+
 def _auth_header(request) -> str:
     return f'Bearer {request.auth}'
 
@@ -90,8 +96,14 @@ def _servir_illustration(request, path: str):
         tmp = storage_client.download_to_tempfile(_auth_header(request), path)
     except storage_client.StorageClientError:
         return Response({'detail': 'Illustration indisponible.'}, status=status.HTTP_502_BAD_GATEWAY)
-    content_type = mimetypes.guess_type(path)[0] or 'application/octet-stream'
-    return FileResponse(tmp, content_type=content_type)
+    content_type = mimetypes.guess_type(path)[0]
+    if content_type not in TYPES_ILLUSTRATION_EN_LIGNE:
+        content_type = 'application/octet-stream'
+    response = FileResponse(tmp, content_type=content_type)
+    response['X-Content-Type-Options'] = 'nosniff'
+    if content_type == 'image/svg+xml':
+        response['Content-Security-Policy'] = 'sandbox'
+    return response
 
 
 class FicheCoursViewSet(viewsets.ModelViewSet):
