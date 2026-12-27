@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -24,6 +25,12 @@ class StorageClientError(RuntimeError):
 
 def _namespace_url(suffix: str = '') -> str:
     return f"{settings.STORAGE_INTERNAL_URL}/api/files/{settings.STORAGE_NAMESPACE}/{suffix}"
+
+
+def _content_url(relative_path: str) -> str:
+    """URL de lecture/suppression : le chemin contient un nom de fichier choisi par
+    l'utilisateur, `%`, `?` et `#` y sont donc échappés (les `/` restent)."""
+    return f"{_namespace_url('content/')}{quote(relative_path, safe='/')}"
 
 
 def upload(auth_header: str, relative_path: str, fileobj, filename: str, content_type: str = '') -> dict:
@@ -46,7 +53,7 @@ def upload(auth_header: str, relative_path: str, fileobj, filename: str, content
 def download_to_tempfile(auth_header: str, relative_path: str) -> tempfile._TemporaryFileWrapper:
     """Télécharge le fichier dans un fichier temporaire ouvert (delete=True) et
     le retourne positionné au début. À l'appelant de le fermer (auto-suppression)."""
-    url = f"{_namespace_url('content/')}{relative_path}"
+    url = _content_url(relative_path)
     try:
         resp = requests.get(url, headers={'Authorization': auth_header}, stream=True, timeout=_TIMEOUT)
     except requests.RequestException as exc:
@@ -63,7 +70,7 @@ def download_to_tempfile(auth_header: str, relative_path: str) -> tempfile._Temp
 
 
 def delete(auth_header: str, relative_path: str) -> None:
-    url = f"{_namespace_url('content/')}{relative_path}"
+    url = _content_url(relative_path)
     try:
         resp = requests.delete(url, headers={'Authorization': auth_header}, timeout=_TIMEOUT)
     except requests.RequestException as exc:

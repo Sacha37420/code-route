@@ -278,6 +278,19 @@ class BanqueDeQuestionsTests(CasRoute):
         self.assertEqual([q['enonce'] for q in self.admin.get('/api/questions/?statut=proposee').json()], ['B'])
         self.assertEqual({q['enonce'] for q in self.admin.get(f'/api/questions/?theme={self.theme.id}').json()}, {'A', 'B'})
 
+    def test_identifiant_de_theme_mal_forme_refuse_sans_erreur_500(self):
+        creer_question(self.theme, 'A')
+        for route, client in (('/api/questions/', self.admin), ('/api/fiches/', self.alice)):
+            for valeur in ('abc', '1.5', '-1'):
+                with self.subTest(route=route, valeur=valeur):
+                    self.assertEqual(client.get(f'{route}?theme={valeur}').status_code, 400)
+        for valeur in ('abc', '', True, {'id': 1}):
+            with self.subTest(theme_id=valeur):
+                r = self.admin.post('/api/generation-ia/lancer/',
+                                    {'theme_id': valeur, 'difficulte': 'facile'}, format='json')
+                self.assertEqual(r.status_code, 400)
+        self.assertFalse(GenerationIA.objects.exists())
+
     def test_question_sans_bonne_reponse_refusee_a_l_enregistrement(self):
         for reponses in ([], [{'texte': 'a', 'correcte': False}, {'texte': 'b', 'correcte': False}],
                          [{'texte': 'a'}, {'texte': 'b'}]):
@@ -457,10 +470,29 @@ class IllustrationsTests(CasRoute):
         r = self.alice.get(f'/api/fiches/{avec.id}/illustration/')
         self.assertEqual((r.status_code, r['Content-Type']), (200, 'image/png'))
         self.assertEqual(b''.join(r.streaming_content), b'\x89PNG')
+        self.assertEqual(r['X-Content-Type-Options'], 'nosniff')
         appel = self.http_get.call_args
         self.assertEqual(appel.args[0], 'http://storage.test/api/files/code-route/content/fiches/abc-panneau.png')
         # C'est le jeton de la lectrice qui part vers storage, pas celui d'un admin.
         self.assertEqual(appel.kwargs['headers'], {'Authorization': f'Bearer {self.alice.jeton}'})
+
+    def test_illustration_type_restreint_et_chemin_echappe(self):
+        self.http_get.side_effect = None
+        self.http_get.return_value = mock.Mock(status_code=200, iter_content=lambda chunk_size: [b'<x/>'])
+        cas = (('fiches/abc-page.html', 'application/octet-stream', None),
+               ('fiches/abc-dessin.svg', 'image/svg+xml', 'sandbox'))
+        for chemin, type_attendu, csp in cas:
+            fiche = FicheCours.objects.create(theme=self.theme, titre=chemin, contenu='x',
+                                              illustration_path=chemin)
+            r = self.alice.get(f'/api/fiches/{fiche.id}/illustration/')
+            self.assertEqual((r.status_code, r['Content-Type']), (200, type_attendu), chemin)
+            self.assertEqual(r['X-Content-Type-Options'], 'nosniff')
+            self.assertEqual(r.get('Content-Security-Policy'), csp)
+        fiche = FicheCours.objects.create(theme=self.theme, titre='Espace', contenu='x',
+                                          illustration_path='fiches/abc-mon fichier%2F.png')
+        self.alice.get(f'/api/fiches/{fiche.id}/illustration/')
+        self.assertEqual(self.http_get.call_args.args[0],
+                         'http://storage.test/api/files/code-route/content/fiches/abc-mon%20fichier%252F.png')
 
     def test_storage_en_panne_donne_502_et_non_500(self):
         avec = FicheCours.objects.create(theme=self.theme, titre='Avec', contenu='x',
